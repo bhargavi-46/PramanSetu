@@ -1,0 +1,20 @@
+# AWS Amplify Hosting build settings (monorepo: the app lives in frontend/).
+# In the Amplify console, set the environment variable VITE_API_URL to the ApiUrl output from `sam deploy`.
+version: 1
+applications:
+  - appRoot: frontend
+    frontend:
+      phases:
+        preBuild:
+          commands:
+            - npm ci
+        build:
+          commands:
+            - npm run build
+      artifacts:
+        baseDirectory: dist
+        files:
+          - '**/*'
+      cache:
+        paths:
+          - node_modules/**/*

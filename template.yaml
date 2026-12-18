@@ -1,0 +1,94 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  PramanSetu - winter life-certificate rescue for elderly pensioners.
+  API Gateway HTTP API + Lambda + DynamoDB + Bedrock + Polly + EventBridge Scheduler.
+
+Parameters:
+  BedrockModelId:
+    Type: String
+    Default: amazon.nova-lite-v1:0
+    Description: Any Bedrock model that supports the Converse API and is enabled in your account and region.
+  AllowedOrigin:
+    Type: String
+    Default: '*'
+    Description: Your Amplify app URL once deployed (for CORS). '*' is fine for the hackathon demo.
+
+Globals:
+  Function:
+    Runtime: nodejs22.x
+    Architectures: [arm64]
+    MemorySize: 512
+    Timeout: 30
+    Environment:
+      Variables:
+        TABLE_NAME: !Ref Table
+        BEDROCK_MODEL_ID: !Ref BedrockModelId
+        TTS: polly
+
+Resources:
+  Table:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: pk
+          AttributeType: S
+      KeySchema:
+        - AttributeName: pk
+          KeyType: HASH
+
+  HttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      CorsConfiguration:
+        AllowOrigins: [!Ref AllowedOrigin]
+        AllowHeaders: [content-type, x-demo-role]
+        AllowMethods: [GET, POST, PATCH, OPTIONS]
+
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: backend/
+      Handler: src/handler.handler
+      Description: PramanSetu API (queue, IVR intake, routes, Bedrock briefings, Polly voice)
+      Events:
+        Api:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/{proxy+}
+            Method: ANY
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref Table
+        - Statement:
+            - Effect: Allow
+              Action: [bedrock:InvokeModel, bedrock:InvokeModelWithResponseStream]
+              Resource: '*'
+            - Effect: Allow
+              Action: [polly:SynthesizeSpeech]
+              Resource: '*'
+
+  ColdWaveFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: backend/
+      Handler: src/coldwave.handler
+      Description: Every morning at 05:00 IST, pull tonight's minimum temperature per district
+      Events:
+        Morning:
+          Type: ScheduleV2
+          Properties:
+            ScheduleExpression: cron(0 5 * * ? *)
+            ScheduleExpressionTimezone: Asia/Kolkata
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref Table
+
+Outputs:
+  ApiUrl:
+    Description: Put this in frontend/.env.production as VITE_API_URL
+    Value: !Sub https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com
+  TableName:
+    Value: !Ref Table
