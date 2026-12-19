@@ -24,6 +24,9 @@ const CAN = {
   note: ROLES,
   assign: ['coordinator'],
   confirm: ['coordinator'],
+  outcome: ['coordinator'],
+  review: ['coordinator'],
+  cancelVisit: ['coordinator'],
   claimBatch: ['agent'],
   verify: ['agent'],
   missed: ['agent'],
@@ -97,14 +100,27 @@ function stats(cases) {
   return {
     total: cases.length,
     critical: cases.filter((c) => c.status !== 'verified' && c.score.band === 'critical').length,
+    // Honest outcomes: a certificate only counts as done once the pension office accepts it.
+    certificatesSubmitted: cases.filter((c) => c.status === 'verified').length,
+    acceptancePending: cases.filter((c) => c.status === 'verified' && c.certificate !== 'accepted').length,
+    rejected: cases.filter((c) => c.certificate === 'rejected').length,
+    overdue: cases.filter((c) => overdue(c)).length,
     doorstepQueued: cases.filter((c) => c.assignedChannel === 'doorstep' && ['dispatched', 'scheduled'].includes(c.status)).length,
     faceAuth: cases.filter((c) => c.assignedChannel === 'face').length,
     midday: cases.filter((c) => c.assignedChannel === 'midday').length,
     awaitingTriage: cases.filter((c) => c.assignedChannel === 'pending').length,
-    pensionsRestored: cases.filter((c) => c.status === 'verified').length,
+    pensionsRestored: cases.filter((c) => c.certificate === 'accepted').length,
     avgResponseMin: assignedTimes.length ? Math.round(assignedTimes.reduce((a, b) => a + b, 0) / assignedTimes.length / 60000) : null,
   };
 }
+
+// A doorstep request nobody has claimed within this time is past its escalation deadline.
+export const ESCALATE_AFTER_H = 48;
+const overdue = (c, now = Date.now()) =>
+  c.assignedChannel === 'doorstep' && c.status === 'dispatched' && !c.batchId && c.assignedAt && now - Date.parse(c.assignedAt) > ESCALATE_AFTER_H * 3600_000;
+
+const REVIEW_REASONS = ['field_report', 'medical', 'family_help', 'already_done', 'duplicate', 'other'];
+const OUTCOMES = ['accepted', 'rejected'];
 
 async function newId() {
   const cases = await store.listCases();
@@ -301,8 +317,55 @@ async function route(method, path, body, query, ctx) {
         }
         c.status = 'verified';
         c.verifiedAt = new Date().toISOString();
+        c.certificate = 'pending';
         log(c, ctx, 'confirmed', { channel: c.assignedChannel });
         break;
+      // The pension office's answer, read from Jeevan Pramaan or the bank. Only "accepted"
+      // counts as a restored pension; "rejected" goes back to the queue as an escalation.
+      case 'outcome': {
+        need(ctx, 'outcome');
+        if (c.status !== 'verified') throw new HttpError(409, 'NOT_SUBMITTED', 'No certificate has been generated for this case yet.');
+        const result = oneOf(body.result, OUTCOMES, null);
+        if (!result) throw new HttpError(400, 'VALIDATION', 'Choose accepted or rejected.');
+        if (result === 'accepted') {
+          c.certificate = 'accepted';
+          c.acceptedAt = new Date().toISOString();
+        } else {
+          c.certificate = 'rejected';
+          c.escalated = true;
+          c.status = c.assignedChannel === 'doorstep' ? 'dispatched' : 'guidance';
+          c.priorityRetry = true;
+          delete c.batchId;
+          delete c.slot;
+          if (c.assignedChannel === 'doorstep') c.safetyCode = safetyCode();
+        }
+        log(c, ctx, result);
+        break;
+      }
+      // Coordinator review: raise or lower the rank with a recorded reason (audited).
+      case 'review': {
+        need(ctx, 'review');
+        const delta = Number(body.delta);
+        if (![-20, -10, 0, 10, 20].includes(delta)) throw new HttpError(400, 'VALIDATION', 'Choose a priority change.');
+        const reason = oneOf(body.reason, REVIEW_REASONS, null);
+        if (delta !== 0 && !reason) throw new HttpError(400, 'VALIDATION', 'Choose a reason.');
+        guard(body.note);
+        if (delta === 0) delete c.review;
+        else c.review = { delta, reason, note: String(body.note ?? '').slice(0, 200), at: new Date().toISOString() };
+        log(c, ctx, 'reviewed', { delta, reason: reason ?? 'cleared' });
+        break;
+      }
+      // Cancel a planned visit: the old safety code stops working and a new one is issued.
+      case 'cancelVisit': {
+        need(ctx, 'cancelVisit');
+        if (c.assignedChannel !== 'doorstep' || c.status === 'verified') throw new HttpError(409, 'VALIDATION', 'Only planned doorstep visits can be cancelled.');
+        c.status = 'dispatched';
+        c.safetyCode = safetyCode();
+        delete c.batchId;
+        delete c.slot;
+        log(c, ctx, 'visit_cancelled');
+        break;
+      }
       case 'verify': {
         need(ctx, 'verify');
         if (c.assignedChannel !== 'doorstep' || !c.batchId) throw new HttpError(409, 'CLAIM_FIRST', "Claim this visit's round first.");
@@ -316,6 +379,8 @@ async function route(method, path, body, query, ctx) {
         log(c, ctx, 'code_matched');
         c.status = 'verified';
         c.verifiedAt = new Date().toISOString();
+        c.certificate = 'pending';
+        delete c.priorityRetry;
         log(c, ctx, 'verified', offline);
         break;
       }

@@ -8,6 +8,7 @@ import { simulatedScore } from '../utils/risk';
 import { partLabel } from '../utils/text';
 import { DISTRICT_IDS } from '../data/callers';
 import { ScoreStack } from '../components/bits';
+import { CertChip } from '../components/CaseDrawer';
 import { BandPill, Button, Card, ChannelText, Segmented, StatusChip, cx, inputCls } from '../components/ui';
 
 type Tab = 'all' | 'critical' | 'triage' | 'doorstep' | 'verified';
@@ -185,6 +186,7 @@ export function RescueQueue() {
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5 text-[0.8rem]">
                     <StatusChip status={c.status} />
+                    <CertChip c={c} />
                     <ChannelText channel={c.assignedChannel} />
                     {c.priorityRetry && <span className="rounded-full bg-crit-soft px-2 py-0.5 text-[0.7rem] font-bold text-crit">{t('q.retry')}</span>}
                     {c.escalated && <TriangleAlert size={14} className="text-crit" aria-label={t('q.escalated')} />}

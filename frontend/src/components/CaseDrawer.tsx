@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { AlertTriangle, Bot, CheckCircle2, FileText, MessageCircle, ShieldCheck, Sparkles, Ticket } from 'lucide-react';
-import { api, isAiBriefing, type Briefing, type Case, type Channel } from '../api';
+import { AlertTriangle, BadgeCheck, Bot, CheckCircle2, ChevronDown, CircleX, FileText, Landmark, MessageCircle, ShieldCheck, Sparkles, Ticket, UserCog } from 'lucide-react';
+import { api, isAiBriefing, type Briefing, type Case, type Channel, type ReviewReason } from '../api';
 import { langName, translate, useI18n, type Lang, type TKey } from '../i18n';
 import { useApp } from '../state';
 import { simulatedScore } from '../utils/risk';
@@ -10,6 +10,134 @@ import { AuditTimeline, PrivacyHint, ScoreBreakdown, StageRail } from './bits';
 import { BandPill, Button, CloseButton, StatusChip, Toggle, cx, inputCls } from './ui';
 
 const CHANNELS: Exclude<Channel, 'pending'>[] = ['doorstep', 'face', 'midday'];
+const DELTAS = [-20, -10, 10, 20];
+const REASONS: ReviewReason[] = ['field_report', 'medical', 'family_help', 'already_done', 'duplicate', 'other'];
+const signed = (n: number) => (n > 0 ? `+${n}` : `−${Math.abs(n)}`);
+
+type Patch = (body: Record<string, unknown>, ok?: string) => unknown;
+
+/** Certificate state after the visit: waiting for, accepted by or rejected by the pension office. */
+export function CertChip({ c }: { c: Case }) {
+  const { t } = useI18n();
+  if (!c.certificate) return null;
+  const cls = c.certificate === 'accepted' ? 'bg-ok-soft text-ok' : c.certificate === 'rejected' ? 'bg-crit-soft text-crit' : 'bg-saffron-soft text-saffron';
+  const Icon = c.certificate === 'accepted' ? BadgeCheck : c.certificate === 'rejected' ? CircleX : Landmark;
+  return (
+    <span className={cx('inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[0.72rem] font-bold', cls)}>
+      <Icon size={12} /> {t(`cert.${c.certificate}`)}
+    </span>
+  );
+}
+
+/** The pension office's answer: only "accepted" counts as a restored pension. */
+function OutcomePanel({ c, patch }: { c: Case; patch: Patch }) {
+  const { t, time } = useI18n();
+  const { role } = useApp();
+  if (c.certificate === 'accepted') {
+    return (
+      <section className="flex items-center gap-3 rounded-2xl border border-ok/25 bg-ok-soft p-4 text-ok">
+        <BadgeCheck size={26} className="shrink-0" />
+        <div>
+          <div className="font-bold">{t('cert.accepted')}</div>
+          {c.acceptedAt && <div className="num text-[0.78rem] opacity-80">{time(c.acceptedAt)}</div>}
+        </div>
+      </section>
+    );
+  }
+  if (c.status !== 'verified') return null;
+  return (
+    <section className="space-y-2.5 rounded-2xl border border-saffron/30 bg-saffron-soft/50 p-4">
+      <div className="flex items-center gap-2">
+        <Landmark size={18} className="text-saffron" />
+        <h3 className="text-base">{t('d.outcome')}</h3>
+        <span className="ml-auto"><CertChip c={c} /></span>
+      </div>
+      <p className="text-[0.84rem] text-muted">{t('d.outcomeHint')}</p>
+      {role === 'coordinator' && (
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" variant="ok" onClick={() => patch({ action: 'outcome', result: 'accepted' }, t('audit.accepted'))}>
+            <BadgeCheck size={15} /> {t('d.accept')}
+          </Button>
+          <Button size="sm" variant="outline" className="text-crit" onClick={() => patch({ action: 'outcome', result: 'rejected' }, t('audit.rejected'))}>
+            <CircleX size={15} /> {t('d.reject')}
+          </Button>
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** Coordinator override of the rank, always with a recorded reason. */
+function ReviewPriority({ c, patch }: { c: Case; patch: Patch }) {
+  const { t, tx } = useI18n();
+  const [open, setOpen] = useState(false);
+  const [delta, setDelta] = useState<number | null>(null);
+  const [reason, setReason] = useState<ReviewReason | ''>('');
+  const [note, setNote] = useState('');
+  useEffect(() => {
+    setOpen(false);
+    setDelta(null);
+    setReason('');
+    setNote('');
+  }, [c.id]);
+  const save = async () => {
+    await patch({ action: 'review', delta, reason, note }, t('rv.save'));
+    setOpen(false);
+    setDelta(null);
+    setReason('');
+    setNote('');
+  };
+  return (
+    <div className="mt-3 border-t border-line pt-3">
+      <div className="flex flex-wrap items-center gap-2">
+        {c.review && (
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-[#E0F2FE] px-2.5 py-1 text-[0.76rem] font-semibold text-[#0369A1]">
+            <UserCog size={13} /> {t('rv.current', { delta: signed(c.review.delta), reason: tx(`rvr.${c.review.reason}`) })}
+          </span>
+        )}
+        <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} className="ml-auto inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[0.8rem] font-semibold text-teal hover:bg-teal-soft">
+          <UserCog size={15} /> {t('rv.title')} <ChevronDown size={14} className={cx('transition-transform', open && 'rotate-180')} />
+        </button>
+      </div>
+      <AnimatePresence initial={false}>
+        {open && (
+          <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} className="overflow-hidden">
+            <div className="mt-2 space-y-2.5 rounded-xl bg-canvas p-3">
+              <p className="text-[0.8rem] text-muted">{t('rv.hint')}</p>
+              <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label={t('rv.title')}>
+                {DELTAS.map((d) => (
+                  <button
+                    key={d}
+                    type="button"
+                    role="radio"
+                    aria-checked={delta === d}
+                    onClick={() => setDelta(d)}
+                    className={cx('num min-w-14 rounded-lg border px-3 py-1.5 text-[0.86rem] font-bold transition-colors', delta === d ? (d > 0 ? 'border-crit bg-crit text-white' : 'border-ok bg-ok text-white') : 'border-line bg-card hover:border-line-strong')}
+                  >
+                    {signed(d)}
+                  </button>
+                ))}
+              </div>
+              <label className="block text-[0.78rem] font-semibold text-muted">
+                {t('rv.reason')}
+                <select aria-label={t('rv.reason')} className={cx(inputCls, 'mt-1')} value={reason} onChange={(e) => setReason(e.target.value as ReviewReason)}>
+                  <option value="" disabled>—</option>
+                  {REASONS.map((r) => <option key={r} value={r}>{tx(`rvr.${r}`)}</option>)}
+                </select>
+              </label>
+              <input className={inputCls} maxLength={200} value={note} placeholder={t('rv.note')} onChange={(e) => setNote(e.target.value)} />
+              <PrivacyHint text={note} />
+              <div className="flex flex-wrap gap-2">
+                <Button size="sm" disabled={delta === null || !reason} onClick={save}>{t('rv.save')}</Button>
+                {c.review && <Button size="sm" variant="ghost" onClick={() => patch({ action: 'review', delta: 0 }, t('rv.clear'))}>{t('rv.clear')}</Button>}
+              </div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
 
 /** Translator pair bound to a fixed language (used for the officer's English view). */
 export function translatorFor(lang: Lang) {
@@ -153,6 +281,7 @@ export function CaseDrawer() {
                     <span className="text-muted">{t('common.age', { n: c.age })}</span>
                     <BandPill band={score.band} score={score.total} pulse />
                     <StatusChip status={c.status} />
+                    <CertChip c={c} />
                     {c.priorityRetry && <span className="rounded-full bg-crit-soft px-2 py-0.5 text-[0.72rem] font-bold text-crit">{t('q.retry')}</span>}
                   </div>
                 </div>
@@ -164,9 +293,12 @@ export function CaseDrawer() {
             </div>
 
             <div className="space-y-4 p-5">
+              <OutcomePanel c={c} patch={patch} />
+
               <section className="paper p-4">
                 <h3 className="mb-3 text-base">{t('d.why')}</h3>
                 <ScoreBreakdown score={score} />
+                {role === 'coordinator' && c.status !== 'verified' && <ReviewPriority c={c} patch={patch} />}
               </section>
 
               <section className="paper grid grid-cols-2 gap-x-4 gap-y-2.5 p-4 text-[0.86rem] sm:grid-cols-3">

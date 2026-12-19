@@ -12,7 +12,7 @@ export type Category = 'family' | 'super' | 'state' | 'central' | 'epfo';
 export type LatLon = [number, number];
 
 export interface ScorePart {
-  key: 'cold' | 'heat' | 'rain' | 'age' | 'fp_failed' | 'not_tried' | 'housebound' | 'alone' | 'widow' | 'keypad' | 'days';
+  key: 'cold' | 'heat' | 'rain' | 'age' | 'fp_failed' | 'not_tried' | 'housebound' | 'alone' | 'widow' | 'keypad' | 'days' | 'review';
   pts: number;
   v?: number;
 }
@@ -23,7 +23,11 @@ export interface Score {
   parts: ScorePart[];
   weatherPts: number;
   daysWithoutPension: number;
+  review?: { delta: number; reason: ReviewReason } | null;
 }
+
+export type ReviewReason = 'field_report' | 'medical' | 'family_help' | 'already_done' | 'duplicate' | 'other';
+export type Certificate = 'pending' | 'accepted' | 'rejected';
 
 export interface AuditEntry {
   at: string;
@@ -64,6 +68,10 @@ export interface Case {
   createdAt: string;
   assignedAt?: string;
   verifiedAt?: string;
+  /** the pension office's answer after a certificate is generated */
+  certificate?: Certificate;
+  acceptedAt?: string;
+  review?: { delta: number; reason: ReviewReason; note: string; at: string };
   history: AuditEntry[];
   score: Score;
   recommendation: { channel: Exclude<Channel, 'pending'>; reasons: string[] };
@@ -93,6 +101,10 @@ export interface Stats {
   midday: number;
   awaitingTriage: number;
   pensionsRestored: number;
+  certificatesSubmitted: number;
+  acceptancePending: number;
+  rejected: number;
+  overdue: number;
   avgResponseMin: number | null;
 }
 

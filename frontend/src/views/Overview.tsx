@@ -1,11 +1,11 @@
 import { useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { ArrowRight, BadgeCheck, CloudRain, Download, Home, IndianRupee, Plane, RefreshCw, Route, Snowflake, Sun, ThermometerSnowflake, Timer, TriangleAlert } from 'lucide-react';
+import { ArrowRight, BadgeCheck, CloudRain, Download, Gauge, Handshake, Hourglass, IndianRupee, Landmark, Phone, Plane, RefreshCw, Route, ScanFace, Search, ShieldCheck, Snowflake, Sun, ThermometerSnowflake, Timer, TriangleAlert, Truck } from 'lucide-react';
 import { api, type Hazard } from '../api';
 import { useI18n } from '../i18n';
 import { useApp } from '../state';
-import { headline } from '../utils/risk';
+import { ESCALATE_AFTER_H, headline } from '../utils/risk';
 import { casesCsv, downloadFile } from '../utils/text';
 import { Button, Card, CountUp, SectionTitle, cx } from '../components/ui';
 import { useGuide } from '../components/guide/GuideProvider';
@@ -54,11 +54,68 @@ function BeforeAfter() {
   );
 }
 
-function Kpi({ icon: Icon, label, value, suffix, tone, digits }: { icon: typeof Sun; label: string; value: number | null; suffix?: string; tone: string; digits?: number }) {
+type Evidence = 'confirmed' | 'pending' | 'unresolved' | 'estimate' | 'live';
+const EVIDENCE_CLS: Record<Evidence, string> = {
+  confirmed: 'bg-ok-soft text-ok',
+  pending: 'bg-saffron-soft text-saffron',
+  unresolved: 'bg-crit-soft text-crit',
+  estimate: 'bg-ink/5 text-muted',
+  live: 'bg-teal-soft text-teal',
+};
+
+/** Says how much to trust a number: confirmed, waiting, unresolved or only an estimate. */
+export function EvidenceTag({ kind }: { kind: Exclude<Evidence, 'live'> }) {
+  const { t } = useI18n();
+  return <span className={cx('rounded-full px-2 py-0.5 text-[0.64rem] font-bold uppercase tracking-wide', EVIDENCE_CLS[kind])}>{t(`label.${kind}`)}</span>;
+}
+
+const HOW = [
+  { icon: Search, n: 1, tone: 'bg-weather-soft text-weather' },
+  { icon: Gauge, n: 2, tone: 'bg-crit-soft text-crit' },
+  { icon: ShieldCheck, n: 3, tone: 'bg-saffron-soft text-saffron' },
+  { icon: Landmark, n: 4, tone: 'bg-ok-soft text-ok' },
+] as const;
+
+/** The coordination story in four steps: find, prioritise, coordinate, follow up. */
+function HowItWorks() {
+  const { t } = useI18n();
   return (
-    <div className="rounded-2xl border border-line bg-card p-3.5">
-      <div className={cx('mb-2 inline-grid h-8 w-8 place-items-center rounded-xl', tone)}>
-        <Icon size={17} />
+    <section aria-labelledby="how-title">
+      <h2 id="how-title" className="mb-3 text-lg text-ink">{t('ov.how')}</h2>
+      <ol className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        {HOW.map(({ icon: Icon, n, tone }, i) => (
+          <motion.li
+            key={n}
+            initial={{ opacity: 0, y: 12 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: true, margin: '-40px' }}
+            transition={{ delay: i * 0.08 }}
+            className="relative flex gap-3 rounded-2xl border border-line bg-card/90 p-4 shadow-[0_1px_2px_rgb(16_32_38/0.04)]"
+          >
+            <span className={cx('grid h-11 w-11 shrink-0 place-items-center rounded-2xl', tone)}><Icon size={21} /></span>
+            <div className="min-w-0">
+              <div className="flex items-baseline gap-2">
+                <span className="num text-[0.72rem] font-bold text-muted">0{n}</span>
+                <span className="font-display text-[1.02rem] font-semibold text-ink">{t(`how.${n}.t`)}</span>
+              </div>
+              <p className="mt-0.5 text-[0.84rem] leading-snug text-muted">{t(`how.${n}.d`)}</p>
+            </div>
+            {i < HOW.length - 1 && <ArrowRight size={16} className="absolute top-1/2 -right-3 z-10 hidden -translate-y-1/2 rounded-full bg-canvas text-line-strong xl:block" aria-hidden />}
+          </motion.li>
+        ))}
+      </ol>
+    </section>
+  );
+}
+
+function Kpi({ icon: Icon, label, value, suffix, tone, digits, evidence }: { icon: typeof Sun; label: string; value: number | null; suffix?: string; tone: string; digits?: number; evidence?: Exclude<Evidence, 'live'> }) {
+  return (
+    <div className="group relative overflow-hidden rounded-2xl border border-line bg-card p-3.5 transition-shadow hover:shadow-md">
+      <div className="mb-2 flex items-start justify-between gap-2">
+        <div className={cx('inline-grid h-8 w-8 place-items-center rounded-xl', tone)}>
+          <Icon size={17} />
+        </div>
+        {evidence && <EvidenceTag kind={evidence} />}
       </div>
       <div className="text-2xl font-semibold text-ink">
         {value === null ? '—' : <CountUp value={value} digits={digits} />}
@@ -75,7 +132,6 @@ export function Overview() {
   const { t, tx, num, lang, time } = useI18n();
 
   const avoided = cases.filter((c) => c.assignedChannel === 'doorstep' || c.assignedChannel === 'face').length;
-  const rescues = cases.filter((c) => c.assignedChannel === 'doorstep' && c.status === 'verified').length;
   const live = districts.filter((d) => d.source === 'open-meteo').length;
   const newest = districts.map((d) => d.updatedAt).sort().at(-1);
 
@@ -85,6 +141,7 @@ export function Overview() {
       { name: t('stage.triage'), v: cases.filter((c) => c.assignedChannel !== 'pending').length },
       { name: t('kpi.queued'), v: cases.filter((c) => c.assignedChannel === 'doorstep' || c.assignedChannel === 'face').length },
       { name: t('stage.verified'), v: cases.filter((c) => c.status === 'verified').length },
+      { name: t('stage.accepted'), v: cases.filter((c) => c.certificate === 'accepted').length },
     ],
     [cases, t],
   );
@@ -119,7 +176,7 @@ export function Overview() {
           <div className="inline-flex items-center gap-2 rounded-full border border-saffron/30 bg-saffron-soft px-3 py-1 text-[0.76rem] font-bold text-saffron">
             <ThermometerSnowflake size={14} /> {t('ov.kicker')}
           </div>
-          <motion.h1 initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="text-[1.75rem] leading-[1.12] text-ink [overflow-wrap:anywhere] sm:text-[2.7rem] sm:leading-[1.08]">
+          <motion.h1 initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="bg-gradient-to-br from-ink via-teal-deep to-teal bg-clip-text text-[1.75rem] leading-[1.12] text-transparent [overflow-wrap:anywhere] sm:text-[2.7rem] sm:leading-[1.08]">
             {t('ov.title')}
           </motion.h1>
           <p className="max-w-xl text-[1rem] text-muted">{t('ov.lead')}</p>
@@ -131,12 +188,22 @@ export function Overview() {
               {t('ov.openQueue')} <ArrowRight size={17} />
             </Button>
           </div>
+          <div className="flex flex-wrap items-center gap-1.5 pt-1 text-[0.76rem]">
+            <span className="inline-flex items-center gap-1 font-semibold text-muted"><Handshake size={14} /> {t('ov.with')}:</span>
+            {([['with.ippb', Truck], ['with.jp', ScanFace], ['with.elder', Phone]] as const).map(([k, Icon]) => (
+              <span key={k} className="inline-flex items-center gap-1 rounded-full border border-line bg-card px-2.5 py-1 font-medium text-ink">
+                <Icon size={13} className="text-teal" /> {t(k)}
+              </span>
+            ))}
+          </div>
         </div>
         <div data-saathi="slider">
           <BeforeAfter />
           <div className="mt-1.5 text-center text-[0.74rem] text-muted">{t('ov.drag')}</div>
         </div>
       </section>
+
+      <HowItWorks />
 
       {/* pulse */}
       <Card className="p-4 sm:p-5">
@@ -158,10 +225,10 @@ export function Overview() {
         </SectionTitle>
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
           <Kpi icon={TriangleAlert} tone="bg-crit-soft text-crit" label={t('kpi.critical')} value={stats?.critical ?? 0} />
-          <Kpi icon={Timer} tone="bg-teal-soft text-teal" label={t('kpi.hours')} value={avoided * QUEUE_HOURS} digits={1} suffix="h" />
-          <Kpi icon={Home} tone="bg-saffron-soft text-saffron" label={t('kpi.rescues')} value={rescues} />
-          <Kpi icon={Route} tone="bg-weather-soft text-weather" label={t('kpi.response')} value={stats?.avgResponseMin ?? null} suffix="min" />
-          <Kpi icon={BadgeCheck} tone="bg-ok-soft text-ok" label={t('kpi.restored')} value={stats?.pensionsRestored ?? 0} />
+          <Kpi icon={BadgeCheck} tone="bg-ok-soft text-ok" label={t('kpi.restored')} value={stats?.pensionsRestored ?? 0} evidence="confirmed" />
+          <Kpi icon={Landmark} tone="bg-saffron-soft text-saffron" label={t('kpi.pending')} value={stats?.acceptancePending ?? 0} evidence="pending" />
+          <Kpi icon={Hourglass} tone="bg-crit-soft text-crit" label={t('kpi.overdue', { h: ESCALATE_AFTER_H })} value={stats?.overdue ?? 0} evidence="unresolved" />
+          <Kpi icon={Timer} tone="bg-teal-soft text-teal" label={t('kpi.hours')} value={avoided * QUEUE_HOURS} digits={1} suffix="h" evidence="estimate" />
         </div>
         <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-7">
           {districts.map((d) => {
@@ -242,7 +309,7 @@ export function Overview() {
         </Card>
 
         <Card className="flex flex-col p-4">
-          <SectionTitle>{t('ov.saved')}</SectionTitle>
+          <SectionTitle aside={<EvidenceTag kind="estimate" />}>{t('ov.saved')}</SectionTitle>
           <div className="grid flex-1 gap-3">
             {[
               { icon: Timer, v: avoided * QUEUE_HOURS, d: 1, label: t('ov.saved.hours'), cls: 'text-teal' },
@@ -262,7 +329,7 @@ export function Overview() {
             ))}
           </div>
           <p className="mt-3 text-[0.72rem] text-muted">{t('ov.saved.note')}</p>
-          <Button size="sm" variant="outline" className="mt-3" onClick={() => downloadFile(`pramansetu-report-${lang}.csv`, casesCsv(cases, tx, lang), 'text/csv;charset=utf-8')}>
+          <Button size="sm" variant="outline" className="mt-3" onClick={() => (role === 'coordinator' ? downloadFile(`pramansetu-report-${lang}.csv`, casesCsv(cases, tx, lang), 'text/csv;charset=utf-8') : requestRole('coordinator'))}>
             <Download size={15} /> {t('ov.export')}
           </Button>
         </Card>

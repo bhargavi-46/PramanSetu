@@ -205,3 +205,50 @@ test('ivr call returns the caller SMS safety code', async () => {
   assert.equal(r.status, 201);
   assert.match(r.body.smsCode, /^\d{4}$/);
 });
+
+test('lifecycle: a certificate counts as restored only after the pension office accepts it', async () => {
+  const list = (await call('GET', '/api/cases')).body;
+  const before = list.stats.pensionsRestored;
+  const c = list.cases.find((x) => x.assignedChannel === 'pending');
+  await call('PATCH', `/api/cases/${c.id}`, { action: 'assign', channel: 'face' });
+  const early = await call('PATCH', `/api/cases/${c.id}`, { action: 'outcome', result: 'accepted' });
+  assert.equal(early.status, 409, 'no outcome before a certificate exists');
+  const done = await call('PATCH', `/api/cases/${c.id}`, { action: 'confirm' });
+  assert.equal(done.body.case.certificate, 'pending');
+  assert.equal((await call('GET', '/api/cases')).body.stats.pensionsRestored, before, 'generated is not restored');
+  const ok = await call('PATCH', `/api/cases/${c.id}`, { action: 'outcome', result: 'accepted' });
+  assert.equal(ok.body.case.certificate, 'accepted');
+  assert.equal((await call('GET', '/api/cases')).body.stats.pensionsRestored, before + 1);
+  const agent = await call('PATCH', `/api/cases/${c.id}`, { action: 'outcome', result: 'rejected' }, 'agent');
+  assert.equal(agent.status, 403);
+});
+
+test('rejected certificate goes back to the queue as an escalation', async () => {
+  const c = (await call('GET', '/api/cases')).body.cases.find((x) => x.assignedChannel === 'pending');
+  await call('PATCH', `/api/cases/${c.id}`, { action: 'assign', channel: 'midday' });
+  await call('PATCH', `/api/cases/${c.id}`, { action: 'confirm' });
+  const r = await call('PATCH', `/api/cases/${c.id}`, { action: 'outcome', result: 'rejected' });
+  assert.equal(r.body.case.certificate, 'rejected');
+  assert.equal(r.body.case.escalated, true);
+  assert.equal(r.body.case.status, 'guidance');
+});
+
+test('priority review needs a reason, moves the score and is audited', async () => {
+  const c = (await call('GET', '/api/cases')).body.cases.at(-1);
+  const bad = await call('PATCH', `/api/cases/${c.id}`, { action: 'review', delta: 10 });
+  assert.equal(bad.status, 400);
+  await call('PATCH', `/api/cases/${c.id}`, { action: 'review', delta: 10, reason: 'field_report' });
+  const after = (await call('GET', '/api/cases')).body.cases.find((x) => x.id === c.id);
+  assert.equal(after.score.total, Math.min(100, c.score.total + 10));
+  assert.equal(after.score.review.reason, 'field_report');
+  assert.ok(after.history.some((h) => h.event === 'reviewed'));
+});
+
+test('cancelling a visit voids the old safety code', async () => {
+  const c = (await call('GET', '/api/cases')).body.cases.find((x) => x.assignedChannel === 'doorstep' && x.status === 'dispatched');
+  const r = await call('PATCH', `/api/cases/${c.id}`, { action: 'cancelVisit' });
+  assert.equal(r.status, 200);
+  assert.notEqual(r.body.case.safetyCode, c.safetyCode);
+  const stats = (await call('GET', '/api/cases')).body.stats;
+  assert.ok(stats.overdue >= 1, 'the seeded 57-hour request is past its deadline');
+});

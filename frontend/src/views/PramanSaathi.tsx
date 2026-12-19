@@ -324,6 +324,11 @@ export function PramanSaathi() {
       <div className="grid gap-4 xl:grid-cols-[22rem_1fr]">
         {/* phone */}
         <div className="mx-auto w-full max-w-[22rem]" data-saathi="phone">
+          <div className="mb-2 flex justify-center">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-card px-2.5 py-1 text-[0.72rem] font-semibold text-muted">
+              <span className="h-1.5 w-1.5 rounded-full bg-high" /> {t('s.demoLine')}
+            </span>
+          </div>
           <div className="rounded-[2.2rem] border-[10px] border-[#1E2A32] bg-[#24323C] p-4 text-white shadow-2xl">
             <div className="rounded-2xl bg-[#B9D3B0] p-3 font-mono text-[#1E2A32]">
               <div className="flex items-center justify-between text-[0.7rem]">

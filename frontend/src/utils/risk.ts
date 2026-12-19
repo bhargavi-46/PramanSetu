@@ -20,7 +20,8 @@ export function simulatedScore(c: Case, temp: number | null): Score {
   const w = weatherForTemp(temp);
   const parts: ScorePart[] = c.score.parts.filter((p) => !['cold', 'heat', 'rain'].includes(p.key));
   if (w.pts > 0) parts.unshift({ key: w.hazard as ScorePart['key'], pts: w.pts, v: temp });
-  const total = Math.min(100, parts.reduce((s, p) => s + p.pts, 0));
+  const cut = c.score.review && c.score.review.delta < 0 ? c.score.review.delta : 0;
+  const total = Math.max(0, Math.min(100, parts.reduce((s, p) => s + p.pts, 0) + cut));
   return { ...c.score, parts, total, band: bandFor(total), weatherPts: w.pts };
 }
 
@@ -47,6 +48,14 @@ export const BAND_COLOR: Record<Band, string> = {
 
 // Seniors' helpline: Elderline, the Government of India's national helpline for senior citizens.
 export const HELPLINE = 'Elderline 14567';
+// Escalation deadline for an unclaimed doorstep request (mirrors the server).
+export const ESCALATE_AFTER_H = 48;
+export const STOPS_PER_ROUND = 6;
+// Demo roster: authorised doorstep agents on duty per district today.
+export const DEMO_ROSTER: Record<string, number> = { lucknow: 1, kanpur: 1, patna: 1, hyderabad: 1, warangal: 1, vijayawada: 1, chennai: 1 };
+export const hoursWaiting = (c: Case, now = Date.now()) => (c.assignedAt ? (now - Date.parse(c.assignedAt)) / 3600_000 : 0);
+export const isOverdue = (c: Case, now = Date.now()) =>
+  c.assignedChannel === 'doorstep' && c.status === 'dispatched' && !c.batchId && hoursWaiting(c, now) > ESCALATE_AFTER_H;
 
 export function badgeFor(agent: string, district: string) {
   let h = 7;

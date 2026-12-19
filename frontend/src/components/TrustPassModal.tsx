@@ -1,12 +1,13 @@
-import { useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { QRCodeCanvas } from 'qrcode.react';
-import { Download, MessageCircle, Phone, Printer, ShieldAlert, ShieldCheck } from 'lucide-react';
+import { Building2, CalendarClock, Download, Info, MessageCircle, Phone, Printer, ShieldAlert, ShieldCheck, XCircle } from 'lucide-react';
+import { api } from '../api';
 import { useI18n } from '../i18n';
 import { useApp } from '../state';
 import { badgeFor, HELPLINE } from '../utils/risk';
 import { whatsappUrl } from '../utils/text';
 import { shareTextFor } from './CaseDrawer';
-import { Button, CloseButton, Modal } from './ui';
+import { Button, CloseButton, Modal, cx } from './ui';
 
 function initials(name: string) {
   return name
@@ -18,9 +19,11 @@ function initials(name: string) {
 }
 
 export function TrustPassModal() {
-  const { passCaseId, openPass, cases, batches, role } = useApp();
-  const { t, tx } = useI18n();
+  const { passCaseId, openPass, cases, batches, role, run } = useApp();
+  const { t, tx, lang } = useI18n();
   const qrRef = useRef<HTMLCanvasElement>(null);
+  const [sure, setSure] = useState(false);
+  useEffect(() => setSure(false), [passCaseId]);
   const c = cases.find((x) => x.id === passCaseId);
   if (!passCaseId) return null;
 
@@ -40,11 +43,25 @@ export function TrustPassModal() {
   const agent = batch?.claimedBy ?? null;
   const badge = agent ? badgeFor(agent, c.district) : null;
   const visitWindow = c.slot ? `${c.slot} · 11:30–14:30` : '11:30–14:30';
-  const qrText = `PRAMANSETU TRUST PASS | ${c.id} | ${badge ?? 'unassigned'} | ${visitWindow}`;
+  // The pass is valid only on the day the round was claimed, inside the visit window.
+  const claimedAt = c.batchId ? [...c.history].reverse().find((h) => h.event === 'claimed')?.at ?? batch?.claimedAt ?? null : null;
+  // A round claimed after today's window closes is tomorrow's round.
+  const visitDay = claimedAt ? new Date(claimedAt) : null;
+  if (visitDay && visitDay.getHours() * 60 + visitDay.getMinutes() > 14 * 60 + 30) visitDay.setDate(visitDay.getDate() + 1);
+  const expiresAt = visitDay ? new Date(visitDay.getFullYear(), visitDay.getMonth(), visitDay.getDate(), 14, 30) : null;
+  const expired = !!expiresAt && Date.now() > expiresAt.getTime();
+  const dayText = visitDay ? new Intl.DateTimeFormat(`${lang}-IN`, { weekday: 'short', day: 'numeric', month: 'short' }).format(visitDay) : '';
+  const validity = !visitDay ? t('tp.validPending') : expired ? t('tp.expired') : t('tp.validDay', { date: dayText, window: '11:30–14:30' });
+  const qrText = `PRAMANSETU TRUST PASS | ${c.id} | ${badge ?? 'unassigned'} | ${visitWindow} | ${visitDay ? visitDay.toISOString().slice(0, 10) : 'not scheduled'}`;
+  const cancelVisit = async () => {
+    if (!sure) return setSure(true);
+    setSure(false);
+    await run(() => api(`/api/cases/${c.id}`, { method: 'PATCH', json: { action: 'cancelVisit' } }), t('tp.cancelled'));
+  };
 
   const downloadPng = async () => {
     await document.fonts.ready;
-    const W = 720, H = 1060;
+    const W = 720, H = 1150;
     const cv = document.createElement('canvas');
     cv.width = W;
     cv.height = H;
@@ -96,20 +113,29 @@ export function TrustPassModal() {
     g.fillStyle = '#4B5B63';
     g.fillText(`${t('tp.agent')}${badge ? ` · ${t('tp.badge', { id: badge })}` : ''}`, 40, 572);
     g.fillText(`${t('tp.window')}: ${visitWindow}`, 40, 604);
+    g.fillText(`${t('tp.agency')}: ${t('tp.agencyName')}`, 40, 636);
+    g.fillStyle = expired || !visitDay ? '#B42318' : '#0D5C55';
+    g.font = font(700, 20);
+    g.fillText(`${t('tp.validFor')}: ${validity}`, 40, 668);
     // warning
     g.fillStyle = '#FDECEC';
-    g.fillRect(40, 640, W - 80, 190);
+    g.fillRect(40, 700, W - 80, 190);
     g.fillStyle = '#B42318';
     g.font = font(700, 22);
-    g.fillText(t('tp.warnTitle'), 64, 680);
+    g.fillText(t('tp.warnTitle'), 64, 740);
     g.font = font(500, 20);
-    wrap(t('tp.warn', { code: c.safetyCode! }), 64, 714, W - 128, 28);
+    wrap(t('tp.warn', { code: c.safetyCode! }), 64, 774, W - 128, 28);
     // qr + helpline
-    if (qrRef.current) g.drawImage(qrRef.current, 40, 860, 160, 160);
+    if (qrRef.current) g.drawImage(qrRef.current, 40, 920, 160, 160);
     g.fillStyle = '#102026';
     g.font = font(600, 20);
-    g.fillText(t('tp.scan'), 226, 900);
-    g.fillText(`${t('tp.helpline')}: ${HELPLINE}`, 226, 940);
+    g.fillText(t('tp.scan'), 226, 960);
+    g.fillText(t('tp.check'), 226, 1000);
+    g.font = font(700, 22);
+    g.fillText(HELPLINE, 226, 1034);
+    g.font = font(500, 16);
+    g.fillStyle = '#4B5B63';
+    g.fillText(t('tp.demo'), 40, 1120);
     const a = document.createElement('a');
     a.href = cv.toDataURL('image/png');
     a.download = `TrustPass-${c.id}.png`;
@@ -144,7 +170,22 @@ export function TrustPassModal() {
                 <div className="text-[0.8rem] text-muted">{t('tp.agent')}{badge && <> · <span className="num">{t('tp.badge', { id: badge })}</span></>}</div>
               </div>
             </div>
-            <div className="text-[0.86rem]"><span className="font-semibold">{t('tp.window')}:</span> <span className="num">{visitWindow}</span></div>
+            <dl className="grid gap-2 rounded-2xl border border-line bg-card p-3 text-[0.84rem]">
+              <div className="flex items-start gap-2">
+                <Building2 size={16} className="mt-0.5 shrink-0 text-teal" />
+                <div><dt className="text-[0.72rem] font-semibold text-muted">{t('tp.agency')}</dt><dd className="font-semibold">{t('tp.agencyName')}</dd></div>
+              </div>
+              <div className="flex items-start gap-2">
+                <CalendarClock size={16} className="mt-0.5 shrink-0 text-teal" />
+                <div>
+                  <dt className="text-[0.72rem] font-semibold text-muted">{t('tp.window')}</dt>
+                  <dd className="num font-semibold">{visitWindow}</dd>
+                  <dd className={cx('mt-0.5 inline-flex rounded-full px-2 py-0.5 text-[0.74rem] font-bold', expired || !visitDay ? 'bg-crit-soft text-crit' : 'bg-ok-soft text-ok')}>
+                    {t('tp.validFor')}: {validity}
+                  </dd>
+                </div>
+              </div>
+            </dl>
             <div className="rounded-2xl border border-crit/20 bg-crit-soft p-4 text-crit">
               <div className="mb-1 flex items-center gap-1.5 font-bold"><ShieldAlert size={17} /> {t('tp.warnTitle')}</div>
               <p className="text-[0.88rem] leading-relaxed">{t('tp.warn', { code: c.safetyCode })}</p>
@@ -153,9 +194,12 @@ export function TrustPassModal() {
               <QRCodeCanvas ref={qrRef} value={qrText} size={104} marginSize={1} />
               <div className="space-y-1 text-[0.82rem]">
                 <div className="text-muted">{t('tp.scan')}</div>
-                <div className="flex items-center gap-1.5 font-semibold"><Phone size={14} /> {t('tp.helpline')}: {HELPLINE}</div>
+                <div className="font-semibold">{t('tp.check')}</div>
+                <a href="tel:14567" className="inline-flex items-center gap-1.5 rounded-lg bg-teal px-2.5 py-1 font-bold text-white"><Phone size={14} /> {HELPLINE}</a>
+                <div className="text-[0.72rem] text-muted">{t('tp.helpline')}</div>
               </div>
             </div>
+            <p className="flex items-start gap-1.5 text-[0.72rem] text-muted"><Info size={13} className="mt-0.5 shrink-0" /> {t('tp.demo')}</p>
           </div>
         </div>
         <div className="mt-4 grid grid-cols-3 gap-2">
@@ -165,6 +209,14 @@ export function TrustPassModal() {
             <MessageCircle size={15} /> WhatsApp
           </a>
         </div>
+        {c.status !== 'verified' && (
+          <div className="mt-3 border-t border-line pt-3">
+            {sure && <p role="alert" className="mb-2 text-[0.8rem] font-medium text-crit">{t('tp.cancelSure')}</p>}
+            <Button variant="ghost" size="sm" className="w-full text-crit" onClick={cancelVisit}>
+              <XCircle size={15} /> {t('tp.cancel')}
+            </Button>
+          </div>
+        )}
       </div>
     </Modal>
   );

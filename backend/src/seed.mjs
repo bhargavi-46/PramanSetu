@@ -10,7 +10,7 @@
 //   status:          new | guidance | dispatched | scheduled | verified
 //   intakeChannel:   volunteer | ivr | voice | caregiver
 
-export const SEED_VERSION = 2;
+export const SEED_VERSION = 3;
 
 // hub = the head post office the IPPB postman starts the afternoon round from.
 // Weather values are typical mid-December numbers, replaced by live Open-Meteo data.
@@ -55,11 +55,11 @@ const DOOR = { assignedChannel: 'doorstep', status: 'dispatched' };
 const people = [
   ['Kamla Devi', 82, 'lucknow', '226004', 'family', 'hi', { widow: true, livingAlone: true, phoneType: 'keypad', biometricStatus: 'failed', mobility: 'with_help', intakeChannel: 'volunteer' }],
   ['Abdul Rahim', 87, 'lucknow', '226004', 'epfo', 'hi', { livingAlone: true, phoneType: 'keypad', biometricStatus: 'failed', mobility: 'housebound', intakeChannel: 'volunteer', ...DOOR }],
-  ['Leela Srivastava', 85, 'lucknow', '226004', 'family', 'hi', { widow: true, livingAlone: true, phoneType: 'keypad', biometricStatus: 'not_tried', mobility: 'housebound', intakeChannel: 'ivr', ...DOOR }],
+  ['Leela Srivastava', 85, 'lucknow', '226004', 'family', 'hi', { widow: true, livingAlone: true, phoneType: 'keypad', biometricStatus: 'not_tried', mobility: 'housebound', intakeChannel: 'ivr', ...DOOR, ageH: 57 }],
   ['Harbans Singh', 84, 'lucknow', '226010', 'state', 'hi', { phoneType: 'family', biometricStatus: 'failed', mobility: 'with_help', intakeChannel: 'caregiver', assignedChannel: 'face', status: 'guidance' }],
   ['Ram Prasad Verma', 91, 'kanpur', '208001', 'super', 'hi', { phoneType: 'keypad', biometricStatus: 'failed', mobility: 'housebound', intakeChannel: 'volunteer', ...DOOR }],
   ['Gomti Yadav', 81, 'kanpur', '208012', 'family', 'hi', { widow: true, livingAlone: true, phoneType: 'keypad', biometricStatus: 'not_tried', mobility: 'with_help', intakeChannel: 'ivr' }],
-  ['Mohan Lal Gupta', 73, 'kanpur', '208001', 'state', 'hi', { phoneType: 'own', biometricStatus: 'worked', mobility: 'can_travel', intakeChannel: 'caregiver', assignedChannel: 'midday', status: 'verified', pensionStoppedOn: null }],
+  ['Mohan Lal Gupta', 73, 'kanpur', '208001', 'state', 'hi', { phoneType: 'own', biometricStatus: 'worked', mobility: 'can_travel', intakeChannel: 'caregiver', assignedChannel: 'midday', status: 'verified', certificate: 'accepted', pensionStoppedOn: null }],
   ['Parvati Kumari', 88, 'patna', '800020', 'super', 'hi', { widow: true, livingAlone: true, phoneType: 'keypad', biometricStatus: 'failed', mobility: 'housebound', intakeChannel: 'volunteer', ...DOOR }],
   ['Bhola Nath Sinha', 78, 'patna', '800001', 'epfo', 'hi', { phoneType: 'keypad', biometricStatus: 'failed', mobility: 'with_help', intakeChannel: 'volunteer' }],
   ['Shanti Bai', 79, 'patna', '800001', 'family', 'hi', { widow: true, livingAlone: true, phoneType: 'keypad', biometricStatus: 'not_tried', mobility: 'with_help', intakeChannel: 'ivr' }],
@@ -99,7 +99,8 @@ export function seedCases(now = Date.now()) {
   const perPin = {};
   return people.map(([name, age, district, wardPin, category, lang, extra], i) => {
     perPin[wardPin] = (perPin[wardPin] ?? 0) + 1;
-    const created = new Date(now - (people.length - i) * 47 * 60_000).toISOString();
+    // ageH: a request that has waited this many hours (to show the escalation deadline)
+    const created = new Date(extra.ageH ? now - extra.ageH * 3600_000 : now - (people.length - i) * 47 * 60_000).toISOString();
     const c = {
       id: `PS-${1001 + i}`,
       name,
@@ -121,6 +122,7 @@ export function seedCases(now = Date.now()) {
       createdAt: created,
       ...extra,
     };
+    delete c.ageH;
     c.history = [{ at: created, role: c.intakeChannel === 'ivr' ? 'ivr' : 'volunteer', lang, event: c.intakeChannel === 'ivr' ? 'ivr_call' : 'referred' }];
     if (c.assignedChannel !== 'pending') {
       c.history.push({ at: new Date(Date.parse(created) + 25 * 60_000).toISOString(), role: 'coordinator', lang: 'en', event: 'assigned', params: { channel: c.assignedChannel } });
@@ -129,7 +131,12 @@ export function seedCases(now = Date.now()) {
     if (c.assignedChannel === 'doorstep') c.safetyCode = safetyCode();
     if (c.status === 'verified') {
       c.verifiedAt = new Date(Date.parse(created) + 3 * 3600_000).toISOString();
-      c.history.push({ at: c.verifiedAt, role: 'coordinator', lang: 'en', event: 'confirmed' });
+      c.history.push({ at: c.verifiedAt, role: 'coordinator', lang: 'en', event: 'confirmed', params: { channel: c.assignedChannel } });
+      c.certificate ??= 'pending';
+      if (c.certificate === 'accepted') {
+        c.acceptedAt = new Date(Math.min(now - 60_000, Date.parse(c.verifiedAt) + 2 * 3600_000)).toISOString();
+        c.history.push({ at: c.acceptedAt, role: 'coordinator', lang: 'en', event: 'accepted' });
+      }
     }
     return c;
   });

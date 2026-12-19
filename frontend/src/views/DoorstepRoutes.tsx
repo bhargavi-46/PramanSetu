@@ -2,12 +2,13 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import L from 'leaflet';
 import { MapContainer, Marker, Polyline, Popup, TileLayer, useMap } from 'react-leaflet';
-import { BadgeCheck, CheckCircle2, CloudOff, KeyRound, ListChecks, Map as MapIcon, PlayCircle, RefreshCw, Columns2, Truck, UserCheck, XCircle } from 'lucide-react';
+import { BadgeCheck, CheckCircle2, CloudOff, Gauge, Hourglass, Info, KeyRound, ListChecks, Map as MapIcon, PlayCircle, RefreshCw, Columns2, Truck, UserCheck, Users, XCircle } from 'lucide-react';
 import { api, type Batch, type LatLon, type Stop } from '../api';
 import { useI18n } from '../i18n';
 import { useApp } from '../state';
 import { BandPill, Button, Card, Modal, Segmented, StatusChip, Toggle, cx, inputCls } from '../components/ui';
 import { whatsappUrl } from '../utils/text';
+import { DEMO_ROSTER, ESCALATE_AFTER_H, STOPS_PER_ROUND, hoursWaiting, isOverdue } from '../utils/risk';
 import { translatorFor } from '../components/CaseDrawer';
 import { saathiEvent } from '../components/guide/GuideProvider';
 
@@ -186,6 +187,79 @@ function BatchCard({ b, selected, onSelect }: { b: Batch; selected: boolean; onS
   );
 }
 
+/** Real service capacity: who is waiting, how many visits today's agents can make, and who
+ * is past the escalation deadline. Nothing here is a booking until an agent claims a round. */
+function CapacityPanel() {
+  const { cases, districts, openCase } = useApp();
+  const { t, tx } = useI18n();
+  const now = Date.now();
+  const waiting = cases.filter((c) => c.assignedChannel === 'doorstep' && (c.status === 'dispatched' || c.status === 'scheduled'));
+  const rows = districts
+    .map((d) => {
+      const w = waiting.filter((c) => c.district === d.id).length;
+      const cap = (DEMO_ROSTER[d.id] ?? 0) * STOPS_PER_ROUND;
+      return { id: d.id, w, cap, short: Math.max(0, w - cap) };
+    })
+    .filter((r) => r.w > 0);
+  const agents = Object.values(DEMO_ROSTER).reduce((a, b) => a + b, 0);
+  const capacity = agents * STOPS_PER_ROUND;
+  const short = rows.reduce((s, r) => s + r.short, 0);
+  const unclaimed = waiting.filter((c) => c.status === 'dispatched' && !c.batchId);
+  const oldest = unclaimed.reduce((m, c) => Math.max(m, hoursWaiting(c, now)), 0);
+  const overdue = unclaimed.filter((c) => isOverdue(c, now));
+  const stat = (Icon: typeof Users, label: string, value: string, tone: string) => (
+    <div className="flex items-center gap-2.5 rounded-xl bg-canvas p-2.5">
+      <span className={cx('grid h-9 w-9 shrink-0 place-items-center rounded-xl', tone)}><Icon size={17} /></span>
+      <div className="min-w-0">
+        <div className="num text-lg font-semibold leading-tight">{value}</div>
+        <div className="text-[0.72rem] font-medium leading-tight text-muted">{label}</div>
+      </div>
+    </div>
+  );
+  return (
+    <Card className="p-4" data-saathi="capacity">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <h3 className="flex items-center gap-2 text-base"><Gauge size={18} className="text-teal" /> {t('cap.title')}</h3>
+        <span className="rounded-full bg-ink/5 px-2 py-0.5 text-[0.66rem] font-bold uppercase tracking-wide text-muted">{t('cap.roster')}</span>
+      </div>
+      <div className="grid grid-cols-2 gap-2 lg:grid-cols-5">
+        {stat(Users, t('cap.agents'), String(agents), 'bg-teal-soft text-teal')}
+        {stat(Truck, t('cap.slots'), String(capacity), 'bg-weather-soft text-weather')}
+        {stat(UserCheck, t('cap.waiting'), String(waiting.length), 'bg-saffron-soft text-saffron')}
+        {stat(Hourglass, t('cap.oldest'), t('cap.hours', { n: Math.round(oldest) }), oldest > ESCALATE_AFTER_H ? 'bg-crit-soft text-crit' : 'bg-ink/5 text-muted')}
+        {stat(XCircle, t('cap.overdue'), String(overdue.length), overdue.length ? 'bg-crit-soft text-crit' : 'bg-ok-soft text-ok')}
+      </div>
+      <div className="mt-3 grid gap-x-5 gap-y-1.5 sm:grid-cols-2 xl:grid-cols-3">
+        {rows.map((r) => (
+          <div key={r.id} className="flex items-center gap-2 text-[0.78rem]">
+            <span className="w-24 shrink-0 truncate font-semibold">{tx(`district.${r.id}`)}</span>
+            <div className="h-2 flex-1 overflow-hidden rounded-full bg-line/70" role="img" aria-label={`${r.w} / ${r.cap}`}>
+              <div className={cx('h-full rounded-full', r.short ? 'bg-crit' : 'bg-teal')} style={{ width: `${Math.min(100, (r.w / Math.max(1, r.cap)) * 100)}%` }} />
+            </div>
+            <span className="num w-10 shrink-0 text-right text-muted">{r.w}/{r.cap}</span>
+          </div>
+        ))}
+      </div>
+      <div className={cx('mt-3 rounded-xl px-3 py-2 text-[0.82rem] font-medium', short ? 'bg-crit-soft text-crit' : 'bg-ok-soft text-ok')}>
+        {short ? t('cap.short', { n: short }) : t('cap.ok')}
+      </div>
+      {overdue.length > 0 && (
+        <div className="mt-2 flex flex-wrap gap-1.5">
+          {overdue.map((c) => (
+            <button key={c.id} onClick={() => openCase(c.id)} className="rounded-full border border-crit/30 bg-card px-2.5 py-1 text-[0.76rem] font-semibold text-crit hover:bg-crit-soft">
+              {c.name} · <span className="num">{t('cap.hours', { n: Math.round(hoursWaiting(c, now)) })}</span>
+            </button>
+          ))}
+        </div>
+      )}
+      <p className="mt-3 flex items-start gap-1.5 text-[0.74rem] text-muted">
+        <Info size={13} className="mt-0.5 shrink-0" />
+        <span>{t('cap.rule', { n: STOPS_PER_ROUND, h: ESCALATE_AFTER_H })}. {t('cap.honest')}</span>
+      </p>
+    </Card>
+  );
+}
+
 export default function DoorstepRoutes() {
   const { batches, cases, role, offline, setOffline, pendingVisits, syncVisits, notify, requestRole, agentName } = useApp();
   const { t, tx } = useI18n();
@@ -341,6 +415,8 @@ export default function DoorstepRoutes() {
           )}
         </div>
       </Card>
+
+      <CapacityPanel />
 
       {batches.length === 0 ? (
         <Card className="p-8 text-center text-muted">{t('rt.none')}</Card>

@@ -47,8 +47,12 @@ export function scoreCase(c, district, now = Date.now()) {
   const d = daysWithoutPension(c, now);
   add('days', Math.min(14, Math.round(d * 0.75)), d);
 
-  const total = Math.min(100, parts.reduce((s, p) => s + p.pts, 0));
-  return { total, band: bandFor(total), parts, weatherPts: w.pts, daysWithoutPension: d };
+  // A coordinator's recorded review moves the score up or down (shown with its reason).
+  const review = c.review?.delta ? { delta: c.review.delta, reason: c.review.reason } : null;
+  if (review && review.delta > 0) add('review', review.delta);
+  const raw = parts.reduce((s, p) => s + p.pts, 0) + (review && review.delta < 0 ? review.delta : 0);
+  const total = Math.max(0, Math.min(100, raw));
+  return { total, band: bandFor(total), parts, weatherPts: w.pts, daysWithoutPension: d, review };
 }
 
 // Which way out of the winter queue fits this person? Reasons are translation keys.
