@@ -68,30 +68,47 @@ Tests: `cd backend; npm test`
 
 ## Deploy to AWS
 
-1. Install the tools (once):
+The easiest way is **AWS CloudShell**, a terminal inside the AWS console. It is already signed in and already has the AWS CLI and SAM CLI, so nothing is installed and no access keys are needed.
 
-```powershell
-winget install Amazon.AWSCLI
+### 1. Backend (Lambda, API Gateway, DynamoDB, EventBridge)
+
+Sign in to the AWS console, switch the region (top right) to **US East (N. Virginia) us-east-1**, and open **CloudShell** (the `>_` icon in the top bar). Paste:
+
+```bash
+git clone https://github.com/bhargavi-46/PramanSetu.git && cd PramanSetu
+sam deploy --template-file template.yaml --stack-name pramansetu --resolve-s3 \
+  --capabilities CAPABILITY_IAM --region us-east-1 --no-confirm-changeset
 ```
 
-```powershell
-winget install Amazon.SAM-CLI
+It takes 2–4 minutes and ends with `Successfully created/updated stack`. Then print the API address and check it:
+
+```bash
+API=$(aws cloudformation describe-stacks --stack-name pramansetu --region us-east-1 \
+  --query "Stacks[0].Outputs[?OutputKey=='ApiUrl'].OutputValue" --output text); echo $API
+curl -s $API/api/health
 ```
 
-2. Run `aws configure` with an IAM user's access key. Use region `us-east-1`, which has the widest Bedrock and Polly coverage.
-3. In the AWS console, open **Bedrock → Model access** and enable a model, e.g. **Amazon Nova Lite**.
-4. Deploy the backend from the repo root:
+The health check should show `"store":"dynamodb"`, `"ai":"bedrock"` and `"tts":"polly"`. Copy the `ApiUrl`.
 
-```powershell
-sam build; sam deploy --guided
-```
+To redeploy after a code change: `cd ~/PramanSetu && git pull` and run the same `sam deploy` command again.
 
-Accept the defaults. If Bedrock says the model needs an inference profile, redeploy with `--parameter-overrides BedrockModelId=us.amazon.nova-lite-v1:0`. Copy the `ApiUrl` output.
+### 2. Frontend (Amplify Hosting)
 
-5. Host the frontend on **AWS Amplify**: New app → GitHub → this repo. Amplify reads [amplify.yml](amplify.yml). Add the environment variable `VITE_API_URL` = the `ApiUrl` from step 4, then deploy.
-6. Open the Amplify URL → **Runs on AWS**. All four tiles should show "Live on AWS".
+1. Open **AWS Amplify** → **Create new app** → **GitHub**, and authorize access to the `PramanSetu` repo and the `main` branch.
+2. Tick **My app is a monorepo** and enter `frontend` as the root directory. Amplify picks up [amplify.yml](amplify.yml).
+3. Under **Advanced settings → Environment variables**, add `VITE_API_URL` = the `ApiUrl` from step 1.
+4. **Save and deploy.** After about 3 minutes you get a link like `https://main.xxxx.amplifyapp.com`.
+5. Open it → **Runs on AWS**. All four tiles should say "Live on AWS".
 
-Cost: a few dollars at most on the free tier and credits (on-demand DynamoDB, Lambda, HTTP API, small Bedrock and Polly calls).
+### If something goes wrong
+
+- **The briefing says "Rule-based template (Bedrock unavailable)":** open **Bedrock → Model catalog → Amazon Nova Lite** in us-east-1 and request or confirm access, then try again. No redeploy needed.
+- **The app says it cannot reach the API:** check `VITE_API_URL` in Amplify (no trailing slash), then **Redeploy this version**.
+- **To delete everything:** run `sam delete --stack-name pramansetu --region us-east-1` in CloudShell, and delete the app in Amplify.
+
+### Cost
+
+A few dollars at most, paid from your credits: on-demand DynamoDB, Lambda, HTTP API, and small Bedrock and Polly calls. Set a budget alert at **Billing → Budgets → Create budget → $5** to be safe.
 
 ## Demo video plan (under 3 minutes)
 
