@@ -4,13 +4,17 @@
   "type": "module",
   "description": "PramanSetu API: AWS Lambda + DynamoDB + Bedrock + Polly, runnable locally",
   "scripts": {
-    "dev": "node --watch dev-server.mjs",
-    "test": "node --test test/*.test.mjs"
+    "dev": "node --watch --env-file-if-exists=.env dev-server.mjs",
+    "test": "node --test test/*.test.mjs",
+    "start": "node --env-file-if-exists=.env dev-server.mjs"
   },
   "devDependencies": {
     "@aws-sdk/client-bedrock-runtime": "^3.0.0",
     "@aws-sdk/client-dynamodb": "^3.0.0",
     "@aws-sdk/client-polly": "^3.0.0",
     "@aws-sdk/lib-dynamodb": "^3.0.0"
+  },
+  "engines": {
+    "node": ">=22"
   }
 }

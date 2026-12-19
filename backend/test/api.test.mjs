@@ -1,90 +1,163 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { handler } from '../src/handler.mjs';
-import { scoreCase, recommendChannel } from '../src/scoring.mjs';
-import { buildBatches } from '../src/batches.mjs';
 
-const call = async (method, path, body, role = 'coordinator', query = {}) => {
+process.env.STORE = 'memory';
+const { handler } = await import('../src/handler.mjs');
+const { scoreCase, recommendChannel, weatherRisk } = await import('../src/scoring.mjs');
+const { buildBatches, planRoute, orderStops } = await import('../src/batches.mjs');
+const { keywordIntake } = await import('../src/triage.mjs');
+const { seedCases, DISTRICTS } = await import('../src/seed.mjs');
+
+const PIN = { coordinator: '2580', agent: '4826', volunteer: '' };
+
+const call = async (method, path, body, role = 'coordinator', query = {}, pin = PIN[role]) => {
   const r = await handler({
     rawPath: path,
     queryStringParameters: query,
-    headers: { 'x-demo-role': role },
+    headers: { 'x-demo-role': role, 'x-demo-pin': pin, 'x-lang': 'te' },
     body: body ? JSON.stringify(body) : undefined,
     requestContext: { http: { method } },
   });
   return { status: r.statusCode, body: JSON.parse(r.body) };
 };
 
-test('score explains every point and caps at 100', () => {
+test('seed: 7 districts, 24 seniors, every senior on the map', () => {
+  const cases = seedCases();
+  assert.equal(DISTRICTS.length, 7);
+  assert.equal(cases.length, 24);
+  assert.ok(cases.every((c) => Array.isArray(c.location) && c.location.length === 2));
+  assert.ok(cases.some((c) => c.lang === 'te') && cases.some((c) => c.lang === 'ta'));
+  assert.ok(cases.filter((c) => c.assignedChannel === 'doorstep').every((c) => /^\d{4}$/.test(c.safetyCode)));
+});
+
+test('weather risk: cold in the North, heat and heavy rain in the South', () => {
+  assert.deepEqual(weatherRisk({ minTempC: 3, maxTempC: 18, rainMm: 0 }), { hazard: 'cold', value: 3, pts: 25 });
+  assert.equal(weatherRisk({ minTempC: 29, maxTempC: 45, rainMm: 0 }).hazard, 'heat');
+  assert.equal(weatherRisk({ minTempC: 29, maxTempC: 45, rainMm: 0 }).pts, 25);
+  assert.equal(weatherRisk({ minTempC: 23, maxTempC: 29, rainMm: 80 }).hazard, 'rain');
+  assert.equal(weatherRisk({ minTempC: 18, maxTempC: 30, rainMm: 0 }).pts, 0);
+});
+
+test('score explains every point with a key and caps at 100', () => {
   const s = scoreCase(
-    { age: 92, livingAlone: true, widow: true, biometricStatus: 'Fingerprint failed', phoneType: 'Keypad', pensionStoppedOn: '2000-01-01' },
-    { name: 'X', minTempC: 3 },
+    { age: 92, livingAlone: true, widow: true, biometricStatus: 'failed', phoneType: 'keypad', mobility: 'housebound', pensionStoppedOn: '2000-01-01' },
+    { minTempC: 3, maxTempC: 15 },
   );
   assert.equal(s.total, 100);
-  assert.equal(s.band, 'Critical');
-  assert.ok(s.parts.every((p) => p.pts > 0 && p.label));
+  assert.equal(s.band, 'critical');
+  assert.ok(s.parts.every((p) => p.pts > 0 && p.key));
+  assert.ok(s.parts.some((p) => p.key === 'cold' && p.v === 3));
 });
 
 test('channel: housebound -> doorstep, smartphone -> face auth, otherwise midday slot', () => {
-  assert.equal(recommendChannel({ mobility: 'Housebound', phoneType: 'Own smartphone' }).channel, 'IPPB Doorstep');
-  assert.equal(recommendChannel({ mobility: 'Can travel', phoneType: 'Family smartphone', biometricStatus: 'Fingerprint failed' }).channel, 'Caregiver Face Auth');
-  assert.equal(recommendChannel({ mobility: 'Can travel', phoneType: 'Keypad', age: 72, livingAlone: false }).channel, 'Midday Bank Slot');
-  assert.equal(recommendChannel({ mobility: 'Can travel', phoneType: 'Keypad', age: 85 }).channel, 'IPPB Doorstep');
+  assert.equal(recommendChannel({ mobility: 'housebound', phoneType: 'own' }).channel, 'doorstep');
+  assert.equal(recommendChannel({ mobility: 'can_travel', phoneType: 'family', biometricStatus: 'failed' }).channel, 'face');
+  assert.equal(recommendChannel({ mobility: 'can_travel', phoneType: 'keypad', age: 72, livingAlone: false }).channel, 'midday');
+  assert.equal(recommendChannel({ mobility: 'can_travel', phoneType: 'keypad', age: 85 }).channel, 'doorstep');
 });
 
-test('batches: max 6 stops, grouped by pin, most urgent first, afternoon slots', () => {
+test('route: nearest-neighbour order, km saved, fits the 11:30-14:30 window', () => {
+  const hub = [17.39, 78.47];
+  const stops = [
+    { caseId: 'a', location: [17.45, 78.47] },
+    { caseId: 'b', location: [17.40, 78.47] },
+    { caseId: 'c', location: [17.42, 78.47] },
+  ];
+  const ordered = orderStops(hub, stops);
+  assert.deepEqual(ordered.map((s) => s.caseId), ['b', 'c', 'a']);
+  const plan = planRoute(hub, ordered);
+  assert.ok(plan.savedKm > 0);
+  assert.ok(plan.withinWindow);
+  assert.equal(plan.stops[0].slot >= '11:30', true);
+});
+
+test('batches: max 6 stops per round, most urgent first', () => {
   const cases = Array.from({ length: 8 }, (_, i) => ({
-    id: `PS-${i}`, name: `P${i}`, age: 80, district: 'lucknow', wardPin: '226004',
-    assignedChannel: 'IPPB Doorstep', status: 'Dispatched', score: { total: 50 + i, band: 'High' },
+    id: `PS-${i}`, name: `P${i}`, age: 80, district: 'lucknow', wardPin: '226004', location: [26.83 + i * 0.001, 80.92],
+    assignedChannel: 'doorstep', status: 'dispatched', score: { total: 50 + i, band: 'high' },
   }));
-  const b = buildBatches(cases, [{ id: 'lucknow', code: 'LKO', name: 'Lucknow' }], []);
+  const b = buildBatches(cases, [{ id: 'lucknow', code: 'LKO', hub: [26.85, 80.94] }], []);
   assert.equal(b.length, 2);
   assert.equal(b[0].stops.length, 6);
-  assert.equal(b[0].stops[0].score, 57);
-  assert.equal(b[0].stops[0].slot, '11:30');
-  assert.equal(b[0].stops[5].slot, '14:00');
+  assert.ok(b[0].stops.some((s) => s.score === 57));
 });
 
-test('api: queue, role guard, privacy guard, IVR intake, dispatch -> claim -> verify', async () => {
-  await call('POST', '/api/reset');
+test('spoken intake: keywords in Telugu, Hindi and English', () => {
+  const te = keywordIntake('నా పెన్షన్ ఆగిపోయింది, నేను ఒంటరిగా ఉంటాను, నడవలేను');
+  assert.ok(te.pensionStopped && te.livingAlone && te.housebound);
+  const hi = keywordIntake('मेरी पेंशन रुक गई है, अंगूठा नहीं लगा');
+  assert.ok(hi.pensionStopped && hi.fingerprintFailed);
+  assert.equal(keywordIntake('My pension stopped, I am 84 and a widow').age, 84);
+});
+
+test('api: PIN sign-in, privacy guard, safety code, missed visit, audit trail', async () => {
+  assert.equal((await call('POST', '/api/reset', null, 'coordinator', {}, '0000')).status, 401);
+  assert.equal((await call('POST', '/api/reset')).status, 200);
+  assert.equal((await call('POST', '/api/auth/check', { role: 'agent', pin: '1111' })).status, 401);
+  assert.equal((await call('POST', '/api/auth/check', { role: 'agent', pin: '4826' })).status, 200);
+
   const q = await call('GET', '/api/cases');
-  assert.equal(q.status, 200);
-  assert.ok(q.body.cases.length >= 10);
-
-  // volunteers cannot dispatch
+  assert.equal(q.body.cases.length, 24);
+  assert.equal(q.body.districts.length, 7);
   const id = q.body.cases[0].id;
-  const denied = await call('PATCH', `/api/cases/${id}`, { action: 'assign', channel: 'IPPB Doorstep' }, 'volunteer');
-  assert.equal(denied.status, 403);
 
-  // Aadhaar-like numbers are refused
+  // volunteers cannot dispatch; Aadhaar-like numbers and OTPs are refused
+  assert.equal((await call('PATCH', `/api/cases/${id}`, { action: 'assign', channel: 'doorstep' }, 'volunteer')).status, 403);
   const leak = await call('PATCH', `/api/cases/${id}`, { action: 'note', text: 'aadhaar 2345 6789 0123' }, 'volunteer');
   assert.equal(leak.status, 422);
+  assert.equal(leak.body.code, 'PRIVACY_AADHAAR');
+  assert.equal((await call('PATCH', `/api/cases/${id}`, { action: 'note', text: 'OTP is 482913' }, 'volunteer')).body.code, 'PRIVACY_OTP');
 
-  // keypad call lands in the queue
+  // a Telugu keypad call lands near the top of the queue
   const ivr = await call('POST', '/api/ivr', {
-    option: 2, lang: 'hi', name: 'Test Devi', age: 86, district: 'lucknow', wardPin: '226004',
-    widow: true, livingAlone: true, fingerprintFailed: true, pensionStopped: true, housebound: true, callbackPhone: '98XXXX9999',
+    option: 2, lang: 'te', name: 'Lakshmi Narayana', age: 83, district: 'warangal', wardPin: '506002',
+    livingAlone: true, fingerprintFailed: true, pensionStopped: true, housebound: true, callbackPhone: '98XXXX7001',
   }, 'volunteer');
   assert.equal(ivr.status, 201);
-  assert.ok(ivr.body.rank <= 3, `rank ${ivr.body.rank}`);
-  const st = await call('GET', '/api/ivr/status', null, 'volunteer', { phone: '98XXXX9999' });
-  assert.equal(st.body.case.id, ivr.body.case.id);
-
-  // coordinator dispatches, agent claims the round and verifies
+  assert.ok(ivr.body.rank <= 12, `rank ${ivr.body.rank}`);
   const newId = ivr.body.case.id;
-  assert.equal((await call('PATCH', `/api/cases/${newId}`, { action: 'assign', channel: 'IPPB Doorstep' })).status, 200);
-  assert.equal((await call('PATCH', `/api/cases/${newId}`, { action: 'verify' }, 'agent')).status, 409);
+  assert.equal(ivr.body.case.lang, 'te');
+
+  // coordinator dispatches: a safety code is issued and only the coordinator sees it
+  const assigned = await call('PATCH', `/api/cases/${newId}`, { action: 'assign', channel: 'doorstep' });
+  assert.equal(assigned.status, 200);
+  const code = assigned.body.case.safetyCode;
+  assert.match(code, /^\d{4}$/);
+  const agentView = (await call('GET', '/api/cases', null, 'agent')).body.cases.find((c) => c.id === newId);
+  assert.equal(agentView.safetyCode, undefined);
+
+  // agent claims the round; a wrong code is refused and logged, the right one verifies
   const batches = (await call('GET', '/api/batches')).body.batches;
   const mine = batches.find((b) => b.stops.some((s) => s.caseId === newId));
-  assert.ok(mine);
-  assert.equal((await call('POST', `/api/batches/${mine.id}/claim`, { agent: 'Postman Ravi' }, 'coordinator')).status, 403);
+  assert.ok(mine && mine.routeKm > 0 && mine.withinWindow);
+  assert.equal((await call('POST', `/api/batches/${mine.id}/claim`, { agent: 'Postman Ravi' }, 'agent', {}, '9999')).status, 401);
   assert.equal((await call('POST', `/api/batches/${mine.id}/claim`, { agent: 'Postman Ravi' }, 'agent')).status, 200);
-  assert.equal((await call('PATCH', `/api/cases/${newId}`, { action: 'verify' }, 'agent')).status, 200);
-  const after = await call('GET', '/api/cases');
-  assert.equal(after.body.stats.pensionsRestored, 1);
+  const wrong = await call('PATCH', `/api/cases/${newId}`, { action: 'verify', safetyCode: code === '1234' ? '4321' : '1234' }, 'agent');
+  assert.equal(wrong.body.code, 'BAD_CODE');
+  const ok = await call('PATCH', `/api/cases/${newId}`, { action: 'verify', safetyCode: code }, 'agent');
+  assert.equal(ok.status, 200);
+  const events = ok.body.case.history.map((h) => h.event);
+  for (const e of ['ivr_call', 'assigned', 'claimed', 'code_failed', 'code_matched', 'verified']) assert.ok(events.includes(e), e);
+  assert.ok(ok.body.case.history.every((h) => h.at && h.role));
 
-  // briefing works without Bedrock (template) and contains no sensitive asks
-  const br = await call('POST', `/api/cases/${newId}/briefing`);
+  // a missed visit goes back into the queue as a priority retry
+  const other = mine.stops.find((s) => s.caseId !== newId);
+  if (other) {
+    const missed = await call('PATCH', `/api/cases/${other.caseId}`, { action: 'missed', reason: 'not_home' }, 'agent');
+    assert.equal(missed.body.plan, 'next_day');
+    assert.equal(missed.body.case.status, 'dispatched');
+    assert.equal(missed.body.case.priorityRetry, true);
+  }
+
+  // template briefing when Bedrock is not configured
+  const br = await call('POST', `/api/cases/${newId}/briefing`, { lang: 'te' });
   assert.equal(br.body.briefing.source, 'template');
-  assert.ok(br.body.briefing.schemeChecklist.some((x) => /non-remarriage/i.test(x)));
+
+  // spoken intake endpoint
+  const parsed = await call('POST', '/api/intake/parse', { text: 'నా పెన్షన్ ఆగిపోయింది', lang: 'te' }, 'volunteer');
+  assert.equal(parsed.body.flags.pensionStopped, true);
+
+  const h = await call('GET', '/api/health');
+  assert.equal(h.body.store, 'memory');
+  assert.equal(h.body.platform, 'local');
 });

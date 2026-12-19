@@ -43,7 +43,7 @@ Resources:
     Properties:
       CorsConfiguration:
         AllowOrigins: [!Ref AllowedOrigin]
-        AllowHeaders: [content-type, x-demo-role]
+        AllowHeaders: [content-type, x-demo-role, x-demo-pin, x-demo-agent, x-lang]
         AllowMethods: [GET, POST, PATCH, OPTIONS]
 
   ApiFunction:

@@ -1,10 +1,13 @@
-// Spoken IVR prompts with Amazon Polly (neural voice Kajal speaks Hindi and Indian English).
-// Locally, without TTS=polly, the browser's own speech synthesis is used instead.
+// Spoken IVR prompts with Amazon Polly. Polly's neural voice Kajal speaks Hindi and
+// Indian English. For Telugu, Tamil, Kannada, Bengali and Marathi Polly has no voice yet,
+// so the frontend uses the browser's own voice for that language, or large read-aloud
+// subtitles when the device has none.
 
 export const ttsMode = process.env.TTS === 'polly' ? 'polly' : 'browser';
+export const POLLY_LANGS = ['hi', 'en'];
 
 export async function synthesize(text, lang) {
-  if (ttsMode !== 'polly') return null;
+  if (ttsMode !== 'polly' || !POLLY_LANGS.includes(lang)) return null;
   const { PollyClient, SynthesizeSpeechCommand } = await import('@aws-sdk/client-polly');
   const polly = new PollyClient({});
   const r = await polly.send(

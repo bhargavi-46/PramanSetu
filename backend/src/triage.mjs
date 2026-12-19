@@ -1,69 +1,24 @@
-// AI preparation briefing on Amazon Bedrock (Converse API), with a deterministic
-// template when Bedrock is not configured. The response always says which one made it.
+// AI on Amazon Bedrock (Converse API):
+//  1. preparation briefings written in the senior's or officer's language
+//  2. turning a spoken sentence ("నా పెన్షన్ ఆగిపోయింది") into urgency flags
+// When Bedrock is not configured (or fails), both fall back to deterministic logic and the
+// response says so. The template briefing itself is composed by the frontend from its
+// translations, so it reads naturally in all 7 languages.
 // No ID numbers (Aadhaar, PPO, account, OTP) are ever sent to the model: we never collect them.
 
 const MODEL = process.env.BEDROCK_MODEL_ID;
 export const aiMode = MODEL ? 'bedrock' : 'template';
+export const aiModel = MODEL ?? null;
 
-const CHANNEL_HI = {
-  'IPPB Doorstep': 'अधिकृत IPPB एजेंट घर पर आएँगे',
-  'Caregiver Face Auth': 'परिवार के फ़ोन से चेहरा पहचान (Face Auth)',
-  'Midday Bank Slot': 'दोपहर 12 से 3 बजे बैंक का समय',
+export const LANG_NAME = {
+  en: 'English',
+  te: 'Telugu',
+  hi: 'Hindi',
+  ta: 'Tamil',
+  kn: 'Kannada',
+  bn: 'Bengali',
+  mr: 'Marathi',
 };
-
-export function templateBriefing(c, rec, score) {
-  const checklist = [
-    'PPO number written on paper (read it out to the agent; never send it by SMS or chat)',
-    'Pension bank passbook or account details',
-    'Aadhaar card in hand (the agent\'s device reads biometrics; do not share the number by phone)',
-    'A mobile phone nearby, for the agent\'s verification step done in person',
-  ];
-  if (c.schemeRequiresNonRemarriage) {
-    checklist.push('Non-remarriage declaration, where applicable under family-pension rules');
-  }
-  if (c.category === 'State pensioner' || c.category === 'EPFO retiree') {
-    checklist.push('Re-employment declaration, only if the pension office asks for it');
-  }
-
-  const biometricTips =
-    c.biometricStatus === 'Fingerprint failed' || c.biometricStatus === 'Not tried'
-      ? [
-          'Warm the hands for 3–4 minutes before the scan (warm water, then dry well)',
-          'A little moisturiser the night before helps cracked winter skin; wipe fingers dry before scanning',
-          'Try the thumb and index finger of both hands',
-          'If fingerprints fail twice, ask for iris or face authentication',
-        ]
-      : ['Keep hands warm and dry before scanning'];
-
-  const urgency =
-    `${c.name} (${c.age}) — ${score.band.toLowerCase()} priority, score ${score.total}/100. ` +
-    score.parts
-      .slice()
-      .sort((a, b) => b.pts - a.pts)
-      .slice(0, 3)
-      .map((p) => p.label)
-      .join('; ') +
-    '.';
-
-  const hi =
-    `नमस्ते ${c.name} जी। मैं पेंशन के जीवन प्रमाण पत्र के लिए आया/आई हूँ। ` +
-    `आपको कहीं जाने की ज़रूरत नहीं है। कृपया अपना आधार कार्ड और पेंशन पासबुक पास रखें। ` +
-    `स्कैन से पहले हाथ गुनगुने पानी से गर्म कर लें। आपका कोई OTP या PIN किसी को फ़ोन पर न बताएँ।`;
-  const en =
-    `Namaste ${c.name} ji. I am here for your pension life certificate. ` +
-    `You do not need to go anywhere. Please keep your Aadhaar card and pension passbook with you. ` +
-    `Warm your hands in lukewarm water before the scan. Never tell anyone your OTP or PIN over the phone.`;
-
-  return {
-    source: 'template',
-    recommendedPath: rec.channel,
-    recommendedPathHi: CHANNEL_HI[rec.channel] ?? rec.channel,
-    urgencySummary: urgency,
-    schemeChecklist: checklist,
-    biometricTips,
-    bilingualScript: { hi, en },
-  };
-}
 
 function extractJson(text) {
   const a = text.indexOf('{');
@@ -72,69 +27,124 @@ function extractJson(text) {
   return JSON.parse(text.slice(a, b + 1));
 }
 
-export async function aiBriefing(c, rec, score, districtName) {
-  const fallback = templateBriefing(c, rec, score);
-  if (!MODEL) return fallback;
+async function converse(system, user, maxTokens = 1400) {
+  const { BedrockRuntimeClient, ConverseCommand } = await import('@aws-sdk/client-bedrock-runtime');
+  const br = new BedrockRuntimeClient({});
+  const r = await br.send(
+    new ConverseCommand({
+      modelId: MODEL,
+      system: [{ text: system }],
+      messages: [{ role: 'user', content: [{ text: user }] }],
+      inferenceConfig: { maxTokens, temperature: 0.2 },
+    }),
+  );
+  return (r.output?.message?.content ?? []).map((p) => p.text ?? '').join('');
+}
+
+const strings = (x) => Array.isArray(x) && x.length > 0 && x.every((s) => typeof s === 'string');
+
+// Returns {source:'bedrock', ...} or {source:'template', note?}. The frontend renders the
+// template itself when source is 'template'.
+export async function aiBriefing(c, rec, score, districtName, lang = 'en') {
+  if (!MODEL) return { source: 'template' };
+  const language = LANG_NAME[lang] ?? 'English';
 
   const profile = {
-    firstNameForGreeting: c.name,
+    nameForGreeting: c.name,
     age: c.age,
-    category: c.category,
+    pensionCategory: c.category,
     district: districtName,
     livesAlone: !!c.livingAlone,
     widow: !!c.widow,
     phone: c.phoneType,
     mobility: c.mobility,
     biometricHistory: c.biometricStatus,
+    hardOfHearing: /hear|deaf|सुन|విన/i.test(c.notes ?? ''),
     daysWithoutPension: score.daysWithoutPension,
-    tonightMinTempC: score.parts.find((p) => p.label.startsWith('Cold wave'))?.label,
+    weatherHazard: score.parts.find((p) => ['cold', 'heat', 'rain'].includes(p.key)) ?? null,
     schemeRequiresNonRemarriageDeclaration: !!c.schemeRequiresNonRemarriage,
     recommendedChannel: rec.channel,
-    reasons: rec.reasons,
+    reasonCodes: rec.reasons,
   };
 
   const system =
-    'You prepare short, practical briefings for authorized pension field agents and family caregivers in India ' +
-    'who help elderly pensioners submit their annual life certificate (Jeevan Pramaan) in winter. ' +
+    'You prepare short, practical briefings for authorized pension field agents (IPPB postmen) and family caregivers in India ' +
+    'who help elderly pensioners submit their annual life certificate (Jeevan Pramaan). ' +
     'Rules: never ask for or include Aadhaar numbers, PPO numbers, bank account numbers, OTPs or PINs. ' +
     'Do not claim to generate the certificate; authorized agents do that on authorized devices. ' +
     'Mention a non-remarriage declaration only if the profile says the scheme requires it, and say "where applicable". ' +
-    'Reply with JSON only.';
+    'Match the tone to the person: slower and simpler if they live alone or are hard of hearing; reassuring if fingerprints failed before. ' +
+    'Adapt the advice to the weather hazard (cold: warm the hands; heat: water and shade; rain: keep documents dry). ' +
+    `Write every string in ${language}, using respectful forms of address suitable for elders. Reply with JSON only.`;
 
   const user =
     `Pensioner profile:\n${JSON.stringify(profile, null, 2)}\n\n` +
     'Return JSON with exactly these keys:\n' +
-    '{"urgencySummary": string (2 sentences, English),\n' +
-    ' "recommendedPathHi": string (the recommended channel in simple Hindi),\n' +
-    ' "schemeChecklist": string[] (4-6 items to keep ready),\n' +
-    ' "biometricTips": string[] (2-4 winter tips for fingerprint/face/iris),\n' +
-    ' "bilingualScript": {"hi": string, "en": string} (what the agent says on arrival, warm and respectful, 3 sentences each)}';
+    '{"urgencySummary": string (2 sentences),\n' +
+    ' "checklist": string[] (4-6 things to keep ready),\n' +
+    ' "tips": string[] (2-4 tips for fingerprint/face/iris on the day),\n' +
+    ' "script": string (what the agent says on arrival, warm and respectful, 3 sentences),\n' +
+    ' "scriptEnglish": string (the same script in English, for the officer)}';
 
   try {
-    const { BedrockRuntimeClient, ConverseCommand } = await import('@aws-sdk/client-bedrock-runtime');
-    const br = new BedrockRuntimeClient({});
-    const r = await br.send(
-      new ConverseCommand({
-        modelId: MODEL,
-        system: [{ text: system }],
-        messages: [{ role: 'user', content: [{ text: user }] }],
-        inferenceConfig: { maxTokens: 1200, temperature: 0.2 },
-      }),
-    );
-    const text = (r.output?.message?.content ?? []).map((p) => p.text ?? '').join('');
-    const j = extractJson(text);
+    const j = extractJson(await converse(system, user));
+    if (typeof j.urgencySummary !== 'string' || !strings(j.checklist) || !strings(j.tips) || typeof j.script !== 'string') {
+      throw new Error('model reply missing fields');
+    }
     return {
       source: 'bedrock',
       model: MODEL,
-      recommendedPath: rec.channel,
-      recommendedPathHi: j.recommendedPathHi || fallback.recommendedPathHi,
-      urgencySummary: j.urgencySummary || fallback.urgencySummary,
-      schemeChecklist: Array.isArray(j.schemeChecklist) && j.schemeChecklist.length ? j.schemeChecklist : fallback.schemeChecklist,
-      biometricTips: Array.isArray(j.biometricTips) && j.biometricTips.length ? j.biometricTips : fallback.biometricTips,
-      bilingualScript: j.bilingualScript?.hi && j.bilingualScript?.en ? j.bilingualScript : fallback.bilingualScript,
+      lang,
+      urgencySummary: j.urgencySummary,
+      checklist: j.checklist.slice(0, 6),
+      tips: j.tips.slice(0, 4),
+      script: j.script,
+      scriptEnglish: typeof j.scriptEnglish === 'string' ? j.scriptEnglish : null,
     };
   } catch (e) {
     console.error('bedrock briefing failed, using template', e);
-    return { ...fallback, source: 'template', note: `Bedrock unavailable: ${e.name ?? 'error'}` };
+    return { source: 'template', note: `Bedrock unavailable: ${e.name ?? 'error'}` };
+  }
+}
+
+// ---------- spoken intake ----------
+// Keyword fallback in all 7 languages. Deliberately simple and explainable.
+const KEYWORDS = {
+  pensionStopped: /pension.{0,20}(stop|not (come|received|credited)|band|held)|पेंशन.{0,15}(रुक|बंद|नहीं आ)|పెన్షన్.{0,15}(ఆగ|రాలే)|ఆగిపోయింది|ஓய்வூதியம்.{0,15}(நின்|வரவில்லை)|ಪಿಂಚಣಿ.{0,15}(ನಿಂತ|ಬಂದಿಲ್ಲ)|পেনশন.{0,15}(বন্ধ|আসেনি|পাইনি)|पेन्शन.{0,15}(बंद|थांब|आली नाही)/i,
+  fingerprintFailed: /finger|thumb|biometric|अंगूठ|उंगली|उँगली|फिंगर|వేలిముద్ర|బొటనవేలు|వేలి|கைரேகை|விரல்|ಬೆರಳಚ್ಚು|ಹೆಬ್ಬೆರಳು|আঙুল|অঙ্গুলি|बोटांचे|अंगठा|ठसे/i,
+  housebound: /can'?t walk|cannot walk|bed ?ridden|housebound|can'?t go|cannot go|चल नहीं|बिस्तर|नहीं जा सक|నడవలే|మంచం|వెళ్లలే|బయటకు రాలే|நடக்க முடிய|படுக்கை|போக முடிய|ನಡೆಯಲು ಆಗ|ಹಾಸಿಗೆ|ಹೋಗಲು ಆಗ|হাঁটতে পারি না|শয্যা|যেতে পারি না|चालता येत नाही|अंथरुण|जाऊ शकत नाही/i,
+  livingAlone: /alone|by myself|no one (at|with)|अकेल|ఒంటరి|ఒక్కదాన్న|ఒక్కడిన|தனியாக|தனிமை|ಒಬ್ಬಂಟಿ|ಒಬ್ಬಳೇ|ಒಬ್ಬನೇ|একা|एकट/i,
+  widow: /widow|husband (died|passed|is no more)|विधवा|पति.{0,10}(नहीं|गुज़र|गुजर)|వితంతు|భర్త.{0,10}(చనిపో|పోయారు|లేరు)|விதவை|கணவர்.{0,10}(இறந்|இல்லை)|ವಿಧವೆ|ಪತಿ.{0,10}(ತೀರಿ|ನಿಧನ)|বিধবা|স্বামী.{0,10}(মারা|নেই)|पती.{0,10}(वारले|गेले)/i,
+};
+
+export function keywordIntake(text) {
+  const flags = Object.fromEntries(Object.entries(KEYWORDS).map(([k, re]) => [k, re.test(text)]));
+  const ageMatch = text.match(/\b(6\d|7\d|8\d|9\d|10\d)\b/);
+  return { ...flags, age: ageMatch ? Number(ageMatch[1]) : null };
+}
+
+export async function parseIntake(text, lang = 'en') {
+  const fallback = { source: 'keywords', flags: keywordIntake(text) };
+  if (!MODEL) return fallback;
+  const system =
+    'You read one sentence spoken by an elderly Indian pensioner (or a family member) to a pension helpline, ' +
+    'in any Indian language, and extract facts as JSON. Never guess; use false or null when not said. Reply with JSON only.';
+  const user =
+    `Language hint: ${LANG_NAME[lang] ?? 'unknown'}\nSentence: ${JSON.stringify(text)}\n\n` +
+    'Return {"pensionStopped": boolean, "fingerprintFailed": boolean, "housebound": boolean, "livingAlone": boolean, "widow": boolean, "age": number|null, "summaryEnglish": string}';
+  try {
+    const j = extractJson(await converse(system, user, 300));
+    const flags = {
+      pensionStopped: !!j.pensionStopped,
+      fingerprintFailed: !!j.fingerprintFailed,
+      housebound: !!j.housebound,
+      livingAlone: !!j.livingAlone,
+      widow: !!j.widow,
+      age: Number.isInteger(j.age) && j.age >= 50 && j.age <= 115 ? j.age : null,
+    };
+    return { source: 'bedrock', model: MODEL, flags, summary: typeof j.summaryEnglish === 'string' ? j.summaryEnglish : null };
+  } catch (e) {
+    console.error('bedrock intake failed, using keywords', e);
+    return fallback;
   }
 }

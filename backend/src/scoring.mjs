@@ -1,5 +1,6 @@
 // Transparent, deterministic urgency score (0-100) and channel recommendation.
-// Every point is explained so a coordinator can see *why* someone is at the top.
+// Every point carries a key the frontend translates, so a coordinator in any of the
+// 7 languages can see *why* someone is at the top of the queue.
 
 export const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -9,55 +10,60 @@ export function daysWithoutPension(c, now = Date.now()) {
   return Math.max(0, d);
 }
 
-export function scoreCase(c, district, now = Date.now()) {
-  const parts = [];
-  const add = (label, pts) => {
-    if (pts > 0) parts.push({ label, pts });
-  };
-
-  const t = district?.minTempC ?? null;
-  if (t !== null) {
-    add(`Cold wave: ${t.toFixed(1)}°C tonight in ${district.name}`, t <= 4 ? 25 : t <= 7 ? 18 : t <= 10 ? 10 : 0);
-  }
-  add(`Age ${c.age}`, c.age >= 90 ? 20 : c.age >= 80 ? 15 : c.age >= 70 ? 6 : 0);
-  add('Lives alone', c.livingAlone ? 12 : 0);
-  add('Widow on family pension', c.widow ? 6 : 0);
-  add(
-    c.biometricStatus === 'Fingerprint failed' ? 'Fingerprint failed at bank' : 'Biometrics not tried yet',
-    c.biometricStatus === 'Fingerprint failed' ? 15 : c.biometricStatus === 'Not tried' ? 4 : 0,
-  );
-  add('Keypad phone, no internet', c.phoneType === 'Keypad' ? 8 : 0);
-  const d = daysWithoutPension(c, now);
-  add(`${d} days without pension`, Math.min(14, Math.round(d * 0.75)));
-
-  const total = Math.min(100, parts.reduce((s, p) => s + p.pts, 0));
-  const band = total >= 65 ? 'Critical' : total >= 40 ? 'High' : 'Routine';
-  return { total, band, parts, daysWithoutPension: d };
+// District weather risk engine: cold waves in the North, heatwaves and heavy rain in the
+// South and on the coast. The worst hazard counts (they never stack).
+export function weatherRisk(d) {
+  if (!d) return { hazard: 'calm', pts: 0, value: null };
+  const options = [];
+  const min = d.minTempC;
+  const max = d.maxTempC;
+  const rain = d.rainMm ?? 0;
+  if (typeof min === 'number') options.push({ hazard: 'cold', value: min, pts: min <= 4 ? 25 : min <= 7 ? 18 : min < 10 ? 10 : 0 });
+  if (typeof max === 'number') options.push({ hazard: 'heat', value: max, pts: max >= 44 ? 25 : max >= 41 ? 18 : max > 38 ? 10 : 0 });
+  options.push({ hazard: 'rain', value: rain, pts: rain >= 64.5 ? 20 : rain >= 35 ? 12 : rain >= 15 ? 6 : 0 });
+  const worst = options.sort((a, b) => b.pts - a.pts)[0];
+  return worst.pts > 0 ? worst : { hazard: 'calm', pts: 0, value: min ?? null };
 }
 
-// Which way out of the winter queue fits this person?
-export function recommendChannel(c) {
-  const reasons = [];
-  const smartphone = c.phoneType === 'Own smartphone' || c.phoneType === 'Family smartphone';
+export function bandFor(total) {
+  return total >= 65 ? 'critical' : total >= 40 ? 'high' : 'routine';
+}
 
-  if (c.mobility === 'Housebound') {
-    reasons.push('Cannot travel to a bank or post office');
-    reasons.push('An authorized IPPB agent can generate the certificate at home');
-    return { channel: 'IPPB Doorstep', reasons };
+export function scoreCase(c, district, now = Date.now()) {
+  const parts = [];
+  const add = (key, pts, v) => {
+    if (pts > 0) parts.push(v === undefined ? { key, pts } : { key, pts, v });
+  };
+
+  const w = weatherRisk(district);
+  if (w.pts > 0) add(w.hazard, w.pts, w.value);
+  add('age', c.age >= 90 ? 20 : c.age >= 80 ? 15 : c.age >= 70 ? 6 : 0, c.age);
+  add('fp_failed', c.biometricStatus === 'failed' || c.biometricStatus === 'face_failed' ? 15 : 0);
+  add('not_tried', c.biometricStatus === 'not_tried' ? 4 : 0);
+  add('housebound', c.mobility === 'housebound' ? 6 : 0);
+  add('alone', c.livingAlone ? 12 : 0);
+  add('widow', c.widow ? 6 : 0);
+  add('keypad', c.phoneType === 'keypad' ? 8 : 0);
+  const d = daysWithoutPension(c, now);
+  add('days', Math.min(14, Math.round(d * 0.75)), d);
+
+  const total = Math.min(100, parts.reduce((s, p) => s + p.pts, 0));
+  return { total, band: bandFor(total), parts, weatherPts: w.pts, daysWithoutPension: d };
+}
+
+// Which way out of the winter queue fits this person? Reasons are translation keys.
+export function recommendChannel(c) {
+  const smartphone = c.phoneType === 'own' || c.phoneType === 'family';
+  const fp = c.biometricStatus === 'failed';
+
+  if (c.mobility === 'housebound') {
+    return { channel: 'doorstep', reasons: ['housebound', 'agent_home'] };
   }
-  if (smartphone && c.biometricStatus !== 'Face auth failed') {
-    reasons.push('A smartphone is available at home');
-    reasons.push('Jeevan Pramaan face authentication needs no fingerprint and no travel');
-    if (c.biometricStatus === 'Fingerprint failed') reasons.push('Face scan avoids the worn-fingerprint problem');
-    return { channel: 'Caregiver Face Auth', reasons };
+  if (smartphone && c.biometricStatus !== 'face_failed') {
+    return { channel: 'face', reasons: ['smartphone', 'face_no_fp', ...(fp ? ['face_avoids_fp'] : [])] };
   }
-  if (c.phoneType === 'Keypad' && (c.age >= 80 || c.livingAlone)) {
-    reasons.push('No smartphone for face authentication');
-    reasons.push(c.livingAlone ? 'Lives alone, nobody to take them to the bank' : 'Aged 80+, early-morning queues are risky');
-    return { channel: 'IPPB Doorstep', reasons };
+  if (c.phoneType === 'keypad' && (c.age >= 80 || c.livingAlone)) {
+    return { channel: 'doorstep', reasons: ['no_smartphone', c.livingAlone ? 'alone_nobody' : 'age80_morning'] };
   }
-  reasons.push('Can travel with help');
-  reasons.push('Book the 12:00–15:00 window, the warmest part of the day');
-  if (c.biometricStatus === 'Fingerprint failed') reasons.push('Ask the bank for iris or face authentication instead of fingerprint');
-  return { channel: 'Midday Bank Slot', reasons };
+  return { channel: 'midday', reasons: ['can_travel', 'book_midday', ...(fp ? ['ask_iris'] : [])] };
 }

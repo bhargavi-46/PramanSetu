@@ -1,51 +1,59 @@
 // PramanSetu API: one Lambda behind an API Gateway HTTP API (route /api/{proxy+}).
-// The same handler runs locally through dev-server.mjs.
+// The same handler runs on any Node host through dev-server.mjs (local, Render, ...).
 import { store, storeMode } from './store.mjs';
-import { scoreCase, recommendChannel } from './scoring.mjs';
-import { aiBriefing, templateBriefing, aiMode } from './triage.mjs';
-import { buildBatches, slotLabel } from './batches.mjs';
+import { scoreCase, recommendChannel, weatherRisk } from './scoring.mjs';
+import { aiBriefing, aiMode, aiModel, parseIntake } from './triage.mjs';
+import { buildBatches } from './batches.mjs';
 import { refreshDistricts } from './coldwave.mjs';
-import { synthesize, ttsMode } from './tts.mjs';
-import { DEC1 } from './seed.mjs';
+import { synthesize, ttsMode, POLLY_LANGS } from './tts.mjs';
+import { DEC1, DISTRICT_IDS, pointFor, safetyCode } from './seed.mjs';
 
-// ---------- roles (demo role switcher; production would use Cognito groups) ----------
+const LANGS = ['en', 'te', 'hi', 'ta', 'kn', 'bn', 'mr'];
+const CHANNELS = ['doorstep', 'face', 'midday'];
+const MISSED_REASONS = ['dry_finger', 'face_mismatch', 'not_home', 'low_light'];
+
+// ---------- roles: demo sign-in with a badge PIN (production would use Cognito groups) ----------
 const ROLES = ['coordinator', 'volunteer', 'agent'];
+const PINS = {
+  coordinator: process.env.COORDINATOR_PIN ?? '2580',
+  agent: process.env.AGENT_PIN ?? '4826',
+};
 const CAN = {
   refer: ['coordinator', 'volunteer'],
   escalate: ['volunteer', 'coordinator'],
   note: ROLES,
   assign: ['coordinator'],
-  dispatch: ['coordinator'],
+  confirm: ['coordinator'],
   claimBatch: ['agent'],
   verify: ['agent'],
-  retry: ['agent'],
+  missed: ['agent'],
   reset: ['coordinator'],
   refresh: ['coordinator'],
 };
 
 class HttpError extends Error {
-  constructor(status, message) {
+  constructor(status, code, message) {
     super(message);
     this.status = status;
+    this.code = code;
   }
 }
-const need = (role, action) => {
-  if (!CAN[action].includes(role)) {
-    const who = CAN[action].map((r) => ({ coordinator: 'District Coordinator', volunteer: 'Referral Volunteer', agent: 'Authorized Agent' })[r]);
-    throw new HttpError(403, `Only ${who.join(' or ')} can do this.`);
-  }
+
+const need = (ctx, action) => {
+  if (!CAN[action].includes(ctx.role)) throw new HttpError(403, 'FORBIDDEN', `Role ${ctx.role} cannot ${action}.`);
+  if (PINS[ctx.role] && ctx.pin !== PINS[ctx.role]) throw new HttpError(401, 'PIN_REQUIRED', 'Sign in with your badge PIN first.');
 };
 
-// ---------- privacy guard: refuse anything that looks like Aadhaar / OTP / PIN ----------
+// ---------- privacy guard: refuse anything that looks like Aadhaar / OTP / PIN / account ----------
 const SENSITIVE = [
-  [/\b\d{4}[\s-]?\d{4}[\s-]?\d{4}\b/, 'This looks like an Aadhaar number. PramanSetu never stores Aadhaar numbers.'],
-  [/\b(otp|pin)\b\D{0,12}\d{4,6}\b/i, 'This looks like an OTP or PIN. Never share these, not even with us.'],
-  [/\b\d{9,18}\b/, 'This looks like a bank account or ID number. Please leave it out.'],
+  [/\b\d{4}[\s-]?\d{4}[\s-]?\d{4}\b/, 'PRIVACY_AADHAAR', 'This looks like an Aadhaar number. PramanSetu never stores Aadhaar numbers.'],
+  [/(otp|pin|ओटीपी|पिन|ఓటీపీ|పిన్|ஓடிபி|ಒಟಿಪಿ|ওটিপি)\D{0,12}\d{4,6}\b/i, 'PRIVACY_OTP', 'This looks like an OTP or PIN. Never share these, not even with us.'],
+  [/\b\d{9,18}\b/, 'PRIVACY_ACCOUNT', 'This looks like a bank account or ID number. Please leave it out.'],
 ];
 function guard(...texts) {
   for (const t of texts) {
     if (!t) continue;
-    for (const [re, msg] of SENSITIVE) if (re.test(String(t))) throw new HttpError(422, msg);
+    for (const [re, code, msg] of SENSITIVE) if (re.test(String(t))) throw new HttpError(422, code, msg);
   }
 }
 
@@ -56,198 +64,290 @@ const json = (status, body) => ({
   body: JSON.stringify(body),
 });
 
+const platform = process.env.AWS_LAMBDA_FUNCTION_NAME
+  ? 'aws-lambda'
+  : process.env.RENDER
+    ? 'render'
+    : process.env.VERCEL
+      ? 'vercel'
+      : 'local';
+
 async function enrichedCases() {
   const [cases, districts] = await Promise.all([store.listCases(), store.listDistricts()]);
   const dmap = Object.fromEntries(districts.map((d) => [d.id, d]));
   const now = Date.now();
   return {
-    districts,
+    districts: districts.map((d) => ({ ...d, risk: weatherRisk(d) })),
     cases: cases
-      .map((c) => ({ ...c, score: scoreCase(c, dmap[c.district], now), recommendation: recommendChannel(c), districtName: dmap[c.district]?.name ?? c.district }))
+      .map((c) => ({ ...c, score: scoreCase(c, dmap[c.district], now), recommendation: recommendChannel(c) }))
       .sort((a, b) => b.score.total - a.score.total || a.createdAt.localeCompare(b.createdAt)),
   };
 }
 
+// Safety codes belong to the senior (on their Trust Pass) and the coordinator who issued it.
+// The agent must get the code from the senior at the door, so agents never receive it.
+const visible = (c, role) => {
+  if (role === 'coordinator') return c;
+  const { safetyCode: _hidden, ...rest } = c;
+  return rest;
+};
+
 function stats(cases) {
-  const open = cases.filter((c) => c.status !== 'Verified');
+  const assignedTimes = cases.filter((c) => c.assignedAt).map((c) => Date.parse(c.assignedAt) - Date.parse(c.createdAt));
   return {
-    critical: open.filter((c) => c.score.band === 'Critical').length,
-    doorstepQueued: cases.filter((c) => c.assignedChannel === 'IPPB Doorstep' && ['Dispatched', 'Scheduled'].includes(c.status)).length,
-    faceAuthDiverted: cases.filter((c) => c.assignedChannel === 'Caregiver Face Auth').length,
-    pensionsRestored: cases.filter((c) => c.status === 'Verified').length,
     total: cases.length,
+    critical: cases.filter((c) => c.status !== 'verified' && c.score.band === 'critical').length,
+    doorstepQueued: cases.filter((c) => c.assignedChannel === 'doorstep' && ['dispatched', 'scheduled'].includes(c.status)).length,
+    faceAuth: cases.filter((c) => c.assignedChannel === 'face').length,
+    midday: cases.filter((c) => c.assignedChannel === 'midday').length,
+    awaitingTriage: cases.filter((c) => c.assignedChannel === 'pending').length,
+    pensionsRestored: cases.filter((c) => c.status === 'verified').length,
+    avgResponseMin: assignedTimes.length ? Math.round(assignedTimes.reduce((a, b) => a + b, 0) / assignedTimes.length / 60000) : null,
   };
 }
 
-let nextId = 0;
 async function newId() {
   const cases = await store.listCases();
-  const max = Math.max(1000, ...cases.map((c) => Number(c.id.split('-')[1]) || 0), nextId);
-  nextId = max + 1;
-  return `PS-${nextId}`;
+  const max = Math.max(1000, ...cases.map((c) => Number(c.id.split('-')[1]) || 0));
+  return `PS-${max + 1}`;
 }
 
-const log = (c, role, text) => {
-  c.history = [...(c.history ?? []), { at: new Date().toISOString(), role, text }];
+const log = (c, ctx, event, params) => {
+  const entry = { at: new Date().toISOString(), role: ctx.role, lang: ctx.lang, event };
+  if (params) entry.params = params;
+  if (ctx.agent && ctx.role === 'agent') entry.actor = ctx.agent;
+  c.history = [...(c.history ?? []), entry];
 };
+
+async function locationFor(district, pin) {
+  const cases = await store.listCases();
+  const n = cases.filter((c) => c.wardPin === pin).length;
+  const known = pointFor(pin, n);
+  if (known) return known;
+  const d = (await store.listDistricts()).find((x) => x.id === district);
+  if (!d) return null;
+  const angle = (n * 137.5 * Math.PI) / 180;
+  return [Math.round((d.lat + 0.01 * Math.cos(angle)) * 1e5) / 1e5, Math.round((d.lon + 0.01 * Math.sin(angle)) * 1e5) / 1e5];
+}
 
 function validateNewCase(b) {
   const name = String(b.name ?? '').trim();
-  if (name.length < 2 || name.length > 60) throw new HttpError(400, 'Name is required (2–60 characters).');
+  if (name.length < 2 || name.length > 60) throw new HttpError(400, 'VALIDATION', 'Name is required (2–60 characters).');
   const age = Number(b.age);
-  if (!Number.isInteger(age) || age < 50 || age > 115) throw new HttpError(400, 'Age must be between 50 and 115.');
-  if (!['lucknow', 'kanpur', 'patna'].includes(b.district)) throw new HttpError(400, 'Choose a district.');
-  if (!/^\d{6}$/.test(String(b.wardPin ?? ''))) throw new HttpError(400, 'Ward pin code must be 6 digits.');
-  if (!b.consentConfirmed) throw new HttpError(400, 'The senior (or their family) must agree to the referral first.');
+  if (!Number.isInteger(age) || age < 50 || age > 115) throw new HttpError(400, 'VALIDATION', 'Age must be between 50 and 115.');
+  if (!DISTRICT_IDS.includes(b.district)) throw new HttpError(400, 'VALIDATION', 'Choose a district.');
+  if (!/^\d{6}$/.test(String(b.wardPin ?? ''))) throw new HttpError(400, 'VALIDATION', 'Ward pin code must be 6 digits.');
+  if (!b.consentConfirmed) throw new HttpError(400, 'CONSENT', 'The senior (or their family) must agree to the referral first.');
   guard(name, b.notes);
   return { name, age };
 }
 
+const oneOf = (v, list, dflt) => (list.includes(v) ? v : dflt);
+
+async function createCase(body, ctx, intakeChannel) {
+  const { name, age } = validateNewCase(body);
+  const wardPin = String(body.wardPin);
+  return {
+    id: await newId(),
+    name,
+    age,
+    district: body.district,
+    wardPin,
+    lang: oneOf(body.lang, LANGS, ctx.lang),
+    category: oneOf(body.category, ['family', 'super', 'state', 'central', 'epfo'], body.widow ? 'family' : age >= 80 ? 'super' : 'state'),
+    widow: !!body.widow,
+    livingAlone: !!body.livingAlone,
+    phoneType: oneOf(body.phoneType, ['keypad', 'own', 'family'], 'keypad'),
+    biometricStatus: oneOf(body.biometricStatus, ['failed', 'not_tried', 'worked', 'face_failed'], 'not_tried'),
+    mobility: oneOf(body.mobility, ['housebound', 'with_help', 'can_travel'], 'with_help'),
+    schemeRequiresNonRemarriage: !!body.widow,
+    pensionStoppedOn: body.pensionStopped === false ? null : DEC1,
+    intakeChannel,
+    status: 'new',
+    assignedChannel: 'pending',
+    consentConfirmed: true,
+    notes: String(body.notes ?? '').slice(0, 500),
+    callbackPhone: body.callbackPhone ? String(body.callbackPhone).slice(0, 14) : null,
+    location: await locationFor(body.district, wardPin),
+    createdAt: new Date().toISOString(),
+    history: [],
+  };
+}
+
 // ---------- routes ----------
-async function route(method, path, body, query, role) {
+async function route(method, path, body, query, ctx) {
   await store.ensureSeeded();
 
   if (method === 'GET' && path === '/api/health') {
-    return json(200, { ok: true, store: storeMode, ai: aiMode, tts: ttsMode, region: process.env.AWS_REGION ?? 'local', model: process.env.BEDROCK_MODEL_ID ?? null });
+    const districts = await store.listDistricts();
+    const live = districts.filter((d) => d.source === 'open-meteo');
+    return json(200, {
+      ok: true,
+      platform,
+      region: process.env.AWS_REGION ?? null,
+      store: storeMode,
+      storeDurable: storeMode === 'dynamodb' || (storeMode === 'file' && platform === 'local'),
+      ai: aiMode,
+      model: aiModel,
+      tts: ttsMode,
+      ttsLangs: ttsMode === 'polly' ? POLLY_LANGS : [],
+      weather: {
+        source: live.length ? 'open-meteo' : 'seed',
+        live: live.length,
+        total: districts.length,
+        updatedAt: live.map((d) => d.updatedAt).sort().at(-1) ?? null,
+      },
+      time: new Date().toISOString(),
+    });
+  }
+
+  if (method === 'POST' && path === '/api/auth/check') {
+    const role = oneOf(body.role, ROLES, null);
+    if (!role) throw new HttpError(400, 'VALIDATION', 'Unknown role');
+    if (PINS[role] && String(body.pin ?? '') !== PINS[role]) throw new HttpError(401, 'BAD_PIN', 'Wrong badge PIN.');
+    return json(200, { ok: true, role });
   }
 
   if (method === 'GET' && path === '/api/cases') {
     const { cases, districts } = await enrichedCases();
-    return json(200, { cases, districts, stats: stats(cases) });
+    return json(200, { cases: cases.map((c) => visible(c, ctx.role)), districts, stats: stats(cases) });
   }
 
   if (method === 'POST' && path === '/api/cases') {
-    need(role, 'refer');
-    const { name, age } = validateNewCase(body);
-    const c = {
-      id: await newId(),
-      name,
-      age,
-      district: body.district,
-      wardPin: String(body.wardPin),
-      category: body.category ?? 'State pensioner',
-      widow: !!body.widow,
-      livingAlone: !!body.livingAlone,
-      phoneType: body.phoneType ?? 'Keypad',
-      biometricStatus: body.biometricStatus ?? 'Not tried',
-      mobility: body.mobility ?? 'Can travel with help',
-      schemeRequiresNonRemarriage: !!body.widow,
-      pensionStoppedOn: body.pensionStopped ? DEC1 : null,
-      intakeChannel: role === 'volunteer' ? 'Volunteer referral' : 'Caregiver web',
-      status: 'New',
-      assignedChannel: 'Pending triage',
-      consentConfirmed: true,
-      notes: String(body.notes ?? '').slice(0, 500),
-      callbackPhone: null,
-      createdAt: new Date().toISOString(),
-      history: [],
-    };
-    log(c, role, 'Referred with consent');
+    need(ctx, 'refer');
+    const c = await createCase(body, ctx, ctx.role === 'volunteer' ? 'volunteer' : 'caregiver');
+    log(c, ctx, 'referred');
     await store.putCase(c);
-    return json(201, { case: c });
+    return json(201, { case: visible(c, ctx.role) });
   }
 
   let m;
   if ((m = path.match(/^\/api\/cases\/(PS-\d+)$/)) && method === 'PATCH') {
     const c = await store.getCase(m[1]);
-    if (!c) throw new HttpError(404, 'Case not found');
-    const a = body.action;
-    switch (a) {
+    if (!c) throw new HttpError(404, 'NOT_FOUND', 'Case not found');
+    let extra = {};
+    switch (body.action) {
       case 'escalate':
-        need(role, 'escalate');
+        need(ctx, 'escalate');
         c.escalated = true;
-        log(c, role, 'Escalated to District Coordinator');
+        log(c, ctx, 'escalated');
         break;
       case 'note':
-        need(role, 'note');
+        need(ctx, 'note');
         guard(body.text);
         c.notes = String(body.text ?? '').slice(0, 500);
-        log(c, role, 'Note updated');
+        log(c, ctx, 'note');
         break;
       case 'assign': {
-        need(role, 'assign');
+        need(ctx, 'assign');
         const ch = body.channel;
-        if (!['IPPB Doorstep', 'Caregiver Face Auth', 'Midday Bank Slot'].includes(ch)) throw new HttpError(400, 'Unknown channel');
+        if (!CHANNELS.includes(ch)) throw new HttpError(400, 'VALIDATION', 'Unknown channel');
         c.assignedChannel = ch;
-        c.status = ch === 'IPPB Doorstep' ? 'Dispatched' : 'Guidance sent';
+        c.status = ch === 'doorstep' ? 'dispatched' : 'guidance';
+        c.assignedAt ??= new Date().toISOString();
         delete c.batchId;
         delete c.slot;
-        log(c, role, ch === 'IPPB Doorstep' ? 'Queued for an authorized IPPB doorstep visit' : `Assigned: ${ch}`);
+        delete c.priorityRetry;
+        if (ch === 'doorstep') c.safetyCode ??= safetyCode();
+        log(c, ctx, 'assigned', { channel: ch });
         break;
       }
-      case 'verify':
-        need(role, 'verify');
-        if (c.assignedChannel !== 'IPPB Doorstep' || !c.batchId) throw new HttpError(409, 'Claim this visit\'s batch first.');
-        c.status = 'Verified';
+      case 'confirm':
+        need(ctx, 'confirm');
+        if (c.assignedChannel === 'doorstep' || c.assignedChannel === 'pending') {
+          throw new HttpError(409, 'CONFIRM_DOORSTEP', 'Doorstep visits are confirmed by the agent with the safety code.');
+        }
+        c.status = 'verified';
         c.verifiedAt = new Date().toISOString();
-        log(c, role, 'Agent recorded: Digital Life Certificate generated on the authorized device');
+        log(c, ctx, 'confirmed', { channel: c.assignedChannel });
         break;
-      case 'retry':
-        need(role, 'retry');
-        c.status = 'Retry';
-        c.biometricStatus = 'Fingerprint failed';
-        log(c, role, 'Fingerprint failed at home; iris / face retry needed');
+      case 'verify': {
+        need(ctx, 'verify');
+        if (c.assignedChannel !== 'doorstep' || !c.batchId) throw new HttpError(409, 'CLAIM_FIRST', "Claim this visit's round first.");
+        if (c.status === 'verified') throw new HttpError(409, 'ALREADY_DONE', 'Already verified.');
+        const offline = body.offlineAt ? { offlineAt: String(body.offlineAt).slice(0, 30) } : undefined;
+        if (String(body.safetyCode ?? '') !== c.safetyCode) {
+          log(c, ctx, 'code_failed');
+          await store.putCase(c);
+          throw new HttpError(422, 'BAD_CODE', 'The safety code does not match the senior’s Trust Pass.');
+        }
+        log(c, ctx, 'code_matched');
+        c.status = 'verified';
+        c.verifiedAt = new Date().toISOString();
+        log(c, ctx, 'verified', offline);
         break;
+      }
+      case 'missed': {
+        need(ctx, 'missed');
+        if (c.assignedChannel !== 'doorstep') throw new HttpError(409, 'VALIDATION', 'Only doorstep visits can be marked missed.');
+        const reason = oneOf(body.reason, MISSED_REASONS, null);
+        if (!reason) throw new HttpError(400, 'VALIDATION', 'Choose a reason.');
+        const plan = reason === 'not_home' ? 'next_day' : 'iris_face';
+        c.status = 'dispatched';
+        c.priorityRetry = true;
+        c.retryPlan = plan;
+        c.missedReason = reason;
+        if (reason !== 'not_home') c.biometricStatus = 'failed';
+        delete c.batchId;
+        delete c.slot;
+        log(c, ctx, 'missed', { reason, plan });
+        extra = { plan };
+        break;
+      }
       default:
-        throw new HttpError(400, 'Unknown action');
+        throw new HttpError(400, 'VALIDATION', 'Unknown action');
     }
     await store.putCase(c);
-    return json(200, { case: c });
+    return json(200, { case: visible(c, ctx.role), ...extra });
   }
 
   if ((m = path.match(/^\/api\/cases\/(PS-\d+)\/briefing$/)) && method === 'POST') {
     const { cases } = await enrichedCases();
     const c = cases.find((x) => x.id === m[1]);
-    if (!c) throw new HttpError(404, 'Case not found');
-    const briefing = await aiBriefing(c, c.recommendation, c.score, c.districtName);
+    if (!c) throw new HttpError(404, 'NOT_FOUND', 'Case not found');
+    const briefing = await aiBriefing(c, c.recommendation, c.score, c.district, oneOf(body.lang, LANGS, ctx.lang));
     return json(200, { briefing });
   }
 
-  // ----- Praman Saathi keypad IVR intake -----
+  // ----- Praman Saathi: keypad or voice call intake -----
   if (method === 'POST' && path === '/api/ivr') {
     const option = Number(body.option);
-    if (![1, 2, 4].includes(option)) throw new HttpError(400, 'Unknown IVR option');
-    const { name, age } = validateNewCase({ ...body, consentConfirmed: true });
-    const c = {
-      id: await newId(),
-      name,
-      age,
-      district: body.district,
-      wardPin: String(body.wardPin),
-      category: body.widow ? 'Widow family pensioner' : age >= 80 ? 'Super senior 80+' : 'State pensioner',
-      widow: !!body.widow,
-      livingAlone: !!body.livingAlone,
-      phoneType: 'Keypad',
-      biometricStatus: body.fingerprintFailed ? 'Fingerprint failed' : 'Not tried',
-      mobility: body.housebound ? 'Housebound' : 'Can travel with help',
-      schemeRequiresNonRemarriage: !!body.widow,
-      pensionStoppedOn: body.pensionStopped ? DEC1 : null,
-      intakeChannel: 'Praman Saathi (keypad)',
-      status: 'New',
-      assignedChannel: 'Pending triage',
-      consentConfirmed: true,
-      wantsVolunteerCallback: option === 4,
-      notes: option === 4 ? 'Asked for a volunteer callback' : option === 2 ? 'Asked for a doorstep visit' : 'Asked for life-certificate help',
-      callbackPhone: body.callbackPhone ?? null,
-      createdAt: new Date().toISOString(),
-      history: [],
-    };
-    log(c, 'ivr', `Keypad call, option ${option} (${body.lang === 'hi' ? 'Hindi' : 'English'}); consent given by keypress`);
+    if (![1, 2, 4].includes(option)) throw new HttpError(400, 'VALIDATION', 'Unknown IVR option');
+    const c = await createCase(
+      {
+        ...body,
+        consentConfirmed: true,
+        phoneType: 'keypad',
+        biometricStatus: body.fingerprintFailed ? 'failed' : 'not_tried',
+        mobility: body.housebound ? 'housebound' : 'with_help',
+        notes: '',
+      },
+      ctx,
+      body.voice ? 'voice' : 'ivr',
+    );
+    c.wantsVolunteerCallback = option === 4;
+    c.ivrOption = option;
+    log(c, { ...ctx, role: 'ivr', lang: c.lang }, body.voice ? 'voice_call' : 'ivr_call', { option });
     await store.putCase(c);
     const { cases } = await enrichedCases();
     const rank = cases.findIndex((x) => x.id === c.id) + 1;
-    const sms =
-      body.lang === 'hi'
-        ? `PramanSetu: ${name} जी, आपका अनुरोध ${c.id} दर्ज हो गया है। सुबह की ठंड में बैंक न जाएँ। हम दोपहर 11:30-2:30 के बीच संपर्क करेंगे। कोई OTP/PIN किसी को न बताएँ।`
-        : `PramanSetu: ${name} ji, your request ${c.id} is registered. Do not go to the bank in the morning cold. We will contact you between 11:30 and 14:30. Never share any OTP/PIN.`;
-    return json(201, { case: c, rank, sms });
+    const full = cases.find((x) => x.id === c.id);
+    return json(201, { case: visible(full, ctx.role), rank });
   }
 
   if (method === 'GET' && path === '/api/ivr/status') {
     const phone = String(query.phone ?? '');
     const { cases } = await enrichedCases();
+    // The caller's own registered phone may hear their own safety code, like an SMS.
     const c = cases.filter((x) => x.callbackPhone && x.callbackPhone === phone).sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
     return json(200, { case: c ?? null });
+  }
+
+  if (method === 'POST' && path === '/api/intake/parse') {
+    const text = String(body.text ?? '').slice(0, 400);
+    if (!text.trim()) throw new HttpError(400, 'VALIDATION', 'text required');
+    guard(text);
+    return json(200, await parseIntake(text, oneOf(body.lang, LANGS, 'en')));
   }
 
   // ----- doorstep afternoon rounds -----
@@ -257,19 +357,19 @@ async function route(method, path, body, query, role) {
   }
 
   if ((m = path.match(/^\/api\/batches\/([A-Z]+-\d{6}-[A-Z])\/claim$/)) && method === 'POST') {
-    need(role, 'claimBatch');
+    need(ctx, 'claimBatch');
     const [{ cases, districts }, claims] = await Promise.all([enrichedCases(), store.listClaims()]);
     const batch = buildBatches(cases, districts, claims).find((b) => b.id === m[1]);
-    if (!batch) throw new HttpError(404, 'Batch not found');
-    if (batch.claimedBy) throw new HttpError(409, `Already claimed by ${batch.claimedBy}`);
-    const agent = String(body.agent ?? 'IPPB Postman').slice(0, 40);
+    if (!batch) throw new HttpError(404, 'NOT_FOUND', 'Round not found');
+    if (batch.claimedBy) throw new HttpError(409, 'ALREADY_CLAIMED', `Already claimed by ${batch.claimedBy}`);
+    const agent = String(body.agent ?? ctx.agent ?? 'IPPB Postman').slice(0, 40);
     await store.putClaim({ id: batch.id, agent, claimedAt: new Date().toISOString() });
-    for (const [i, s] of batch.stops.entries()) {
+    for (const s of batch.stops) {
       const c = await store.getCase(s.caseId);
       c.batchId = batch.id;
-      c.slot = s.slot ?? slotLabel(i);
-      c.status = 'Scheduled';
-      log(c, 'agent', `${agent} claimed round ${batch.id}, visit at ${c.slot}`);
+      c.slot = s.slot;
+      c.status = 'scheduled';
+      log(c, { ...ctx, agent }, 'claimed', { batch: batch.id, slot: s.slot });
       await store.putCase(c);
     }
     return json(200, { ok: true });
@@ -278,48 +378,49 @@ async function route(method, path, body, query, role) {
   // ----- caregiver home-verify check (nothing stored) -----
   if (method === 'POST' && path === '/api/homecheck') {
     const profile = {
-      name: String(body.name || 'your parent').slice(0, 40),
+      name: String(body.name || '').slice(0, 40),
       age: Number(body.age) || 80,
-      phoneType: body.phoneType,
-      biometricStatus: body.biometricStatus,
-      mobility: body.mobility,
+      phoneType: oneOf(body.phoneType, ['keypad', 'own', 'family'], 'keypad'),
+      biometricStatus: oneOf(body.biometricStatus, ['failed', 'not_tried', 'worked', 'face_failed'], 'not_tried'),
+      mobility: oneOf(body.mobility, ['housebound', 'with_help', 'can_travel'], 'with_help'),
       livingAlone: !!body.livingAlone,
       widow: !!body.widow,
       schemeRequiresNonRemarriage: !!body.widow,
-      category: body.widow ? 'Widow family pensioner' : 'State pensioner',
+      category: body.widow ? 'family' : 'state',
       pensionStoppedOn: body.pensionStopped ? DEC1 : null,
-      district: body.district ?? 'lucknow',
+      district: oneOf(body.district, DISTRICT_IDS, 'lucknow'),
+      notes: '',
     };
     guard(profile.name);
     const districts = await store.listDistricts();
     const d = districts.find((x) => x.id === profile.district);
     const rec = recommendChannel(profile);
     const score = scoreCase(profile, d);
-    const briefing = body.ai ? await aiBriefing(profile, rec, score, d?.name) : templateBriefing(profile, rec, score);
+    const briefing = body.ai ? await aiBriefing(profile, rec, score, profile.district, oneOf(body.lang, LANGS, ctx.lang)) : { source: 'template' };
     return json(200, { recommendation: rec, score, briefing });
   }
 
-  // ----- cold wave + demo controls -----
+  // ----- weather + demo controls -----
   if (method === 'POST' && path === '/api/districts/refresh') {
-    need(role, 'refresh');
+    need(ctx, 'refresh');
     return json(200, { results: await refreshDistricts() });
   }
 
   if (method === 'POST' && path === '/api/reset') {
-    need(role, 'reset');
+    need(ctx, 'reset');
     await store.reset();
     return json(200, { ok: true });
   }
 
   if (method === 'POST' && path === '/api/tts') {
     const text = String(body.text ?? '');
-    if (!text) throw new HttpError(400, 'text required');
-    const audio = await synthesize(text, body.lang === 'hi' ? 'hi' : 'en');
-    if (!audio) return json(501, { error: 'Polly not enabled here; use browser speech' });
+    if (!text) throw new HttpError(400, 'VALIDATION', 'text required');
+    const audio = await synthesize(text, oneOf(body.lang, LANGS, 'en'));
+    if (!audio) return json(501, { error: 'No server voice for this language here; use the browser voice.', code: 'NO_TTS' });
     return json(200, { audio, format: 'mp3', voice: 'Kajal (Amazon Polly)' });
   }
 
-  throw new HttpError(404, `No route for ${method} ${path}`);
+  throw new HttpError(404, 'NOT_FOUND', `No route for ${method} ${path}`);
 }
 
 export async function handler(event) {
@@ -327,19 +428,24 @@ export async function handler(event) {
   if (method === 'OPTIONS') return { statusCode: 204, headers: {}, body: '' };
   const path = event.rawPath ?? event.path ?? '/';
   const headers = Object.fromEntries(Object.entries(event.headers ?? {}).map(([k, v]) => [k.toLowerCase(), v]));
-  const role = ROLES.includes(headers['x-demo-role']) ? headers['x-demo-role'] : 'volunteer';
+  const ctx = {
+    role: oneOf(headers['x-demo-role'], ROLES, 'volunteer'),
+    pin: String(headers['x-demo-pin'] ?? ''),
+    lang: oneOf(headers['x-lang'], LANGS, 'en'),
+    agent: headers['x-demo-agent'] ? String(headers['x-demo-agent']).slice(0, 40) : null,
+  };
   let body = {};
   try {
     const raw = event.isBase64Encoded ? Buffer.from(event.body ?? '', 'base64').toString() : event.body;
     body = raw ? JSON.parse(raw) : {};
   } catch {
-    return json(400, { error: 'Body must be JSON' });
+    return json(400, { error: 'Body must be JSON', code: 'VALIDATION' });
   }
   try {
-    return await route(method, path, body, event.queryStringParameters ?? {}, role);
+    return await route(method, path, body, event.queryStringParameters ?? {}, ctx);
   } catch (e) {
-    if (e instanceof HttpError) return json(e.status, { error: e.message });
+    if (e instanceof HttpError) return json(e.status, { error: e.message, code: e.code });
     console.error(e);
-    return json(500, { error: 'Something went wrong on our side.' });
+    return json(500, { error: 'Something went wrong on our side.', code: 'SERVER' });
   }
 }
