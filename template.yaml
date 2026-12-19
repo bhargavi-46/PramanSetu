@@ -7,8 +7,8 @@ Description: >
 Parameters:
   BedrockModelId:
     Type: String
-    Default: amazon.nova-lite-v1:0
-    Description: Any Bedrock model that supports the Converse API and is enabled in your account and region.
+    Default: us.amazon.nova-lite-v1:0
+    Description: Bedrock model or inference profile for the Converse API. The default works in us-east-1, us-east-2 and us-west-2.
   AllowedOrigin:
     Type: String
     Default: '*'

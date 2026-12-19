@@ -7,6 +7,7 @@ applications:
       phases:
         preBuild:
           commands:
+            - nvm install 22
             - npm ci
         build:
           commands:

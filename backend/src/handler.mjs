@@ -324,6 +324,7 @@ async function route(method, path, body, query, role) {
 
 export async function handler(event) {
   const method = event.requestContext?.http?.method ?? event.httpMethod ?? 'GET';
+  if (method === 'OPTIONS') return { statusCode: 204, headers: {}, body: '' };
   const path = event.rawPath ?? event.path ?? '/';
   const headers = Object.fromEntries(Object.entries(event.headers ?? {}).map(([k, v]) => [k.toLowerCase(), v]));
   const role = ROLES.includes(headers['x-demo-role']) ? headers['x-demo-role'] : 'volunteer';
