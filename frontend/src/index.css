@@ -1,39 +1,96 @@
 @import "tailwindcss";
 
+/* Warm Civic Editorial + Precision Command Center */
 @theme {
-  --font-display: "Outfit", "Noto Sans Devanagari", system-ui, sans-serif;
-  --font-sans: "Plus Jakarta Sans", "Noto Sans Devanagari", system-ui, sans-serif;
+  --font-display: "Fraunces", "Noto Sans Telugu", "Noto Sans Devanagari", "Noto Sans Tamil", "Noto Sans Kannada", "Noto Sans Bengali", Georgia, serif;
+  --font-sans: "Plus Jakarta Sans", "Noto Sans Telugu", "Noto Sans Devanagari", "Noto Sans Tamil", "Noto Sans Kannada", "Noto Sans Bengali", system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, monospace;
 
-  --color-canvas: #F8FAFC;
-  --color-line: #E2E8F0;
-  --color-ink: #0F172A;
-  --color-muted: #475569;
-  --color-civic: #1E40AF;
-  --color-civic-soft: #EFF4FF;
-  --color-crit: #DC2626;
-  --color-crit-soft: #FEF2F2;
-  --color-amber: #D97706;
-  --color-amber-soft: #FFFBEB;
-  --color-ok: #16A34A;
-  --color-ok-soft: #F0FDF4;
-  --color-ivr: #0F766E;
-  --color-ivr-soft: #F0FDFA;
+  --color-canvas: #FBF8F3;
+  --color-card: #FFFFFF;
+  --color-line: #E7E0D5;
+  --color-line-strong: #D6CBB9;
+  --color-ink: #10212B;
+  --color-muted: #4B5B63;
+  --color-teal: #0F5E59;
+  --color-teal-deep: #0A4542;
+  --color-teal-soft: #E6F1EF;
+  --color-saffron: #D97706;
+  --color-saffron-soft: #FDF3E3;
+  --color-crit: #B91C1C;
+  --color-crit-soft: #FDECEC;
+  --color-high: #C2410C;
+  --color-high-soft: #FFF1E8;
+  --color-ok: #15803D;
+  --color-ok-soft: #EAF6EE;
+  --color-weather: #1D4ED8;
+  --color-weather-soft: #EAF0FF;
 }
 
-html, body, #root { height: 100%; }
+/* High-contrast mode for low vision */
+[data-contrast="high"] {
+  --color-canvas: #FFFFFF;
+  --color-line: #5B6670;
+  --color-line-strong: #2B3640;
+  --color-ink: #000000;
+  --color-muted: #1F2A33;
+  --color-teal: #00403C;
+  --color-teal-soft: #D5ECE8;
+  --color-saffron: #8A4B00;
+  --color-crit: #8B0000;
+  --color-high: #8A2C00;
+  --color-ok: #0B5A27;
+  --color-weather: #0A2FA0;
+}
+
+html { font-size: 16px; }
+html[data-size="large"] { font-size: 19.2px; }
+html, body, #root { min-height: 100%; }
 body {
   margin: 0;
   background: var(--color-canvas);
   color: var(--color-ink);
   font-family: var(--font-sans);
-  font-size: 14.5px;
+  font-size: 0.92rem;
+  line-height: 1.5;
   -webkit-font-smoothing: antialiased;
 }
-h1, h2, h3 { font-family: var(--font-display); font-weight: 600; text-wrap: balance; }
+h1, h2, h3 { font-family: var(--font-display); font-weight: 600; text-wrap: balance; letter-spacing: -0.01em; }
+/* Indian scripts read better in the sans fallback than in a Latin serif */
+:lang(te) h1, :lang(te) h2, :lang(te) h3,
+:lang(hi) h1, :lang(hi) h2, :lang(hi) h3,
+:lang(ta) h1, :lang(ta) h2, :lang(ta) h3,
+:lang(kn) h1, :lang(kn) h2, :lang(kn) h3,
+:lang(bn) h1, :lang(bn) h2, :lang(bn) h3,
+:lang(mr) h1, :lang(mr) h2, :lang(mr) h3 { font-family: var(--font-sans); font-weight: 700; letter-spacing: 0; }
 .num { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
-:focus-visible { outline: 2px solid var(--color-civic); outline-offset: 2px; border-radius: 6px; }
+:focus-visible { outline: 3px solid var(--color-saffron); outline-offset: 2px; border-radius: 8px; }
+
+.paper { background: var(--color-card); border: 1px solid var(--color-line); border-radius: 18px; box-shadow: 0 1px 0 #fff inset, 0 8px 24px -18px rgb(16 33 43 / 0.35); }
+.grain { background-image: radial-gradient(circle at 1px 1px, rgb(16 33 43 / 0.045) 1px, transparent 0); background-size: 18px 18px; }
+
+/* pulsing map markers */
+.ps-marker { position: relative; width: 18px; height: 18px; }
+.ps-marker span { position: absolute; inset: 3px; border-radius: 999px; background: var(--c); border: 2px solid #fff; box-shadow: 0 1px 4px rgb(0 0 0 / 0.35); }
+.ps-marker.pulse::before { content: ""; position: absolute; inset: -8px; border-radius: 999px; background: var(--c); opacity: 0.35; animation: ps-pulse 1.8s ease-out infinite; }
+.ps-stop { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 999px; background: var(--c); color: #fff; font: 600 12px var(--font-mono); border: 2px solid #fff; box-shadow: 0 2px 6px rgb(0 0 0 / 0.35); }
+.ps-hub { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 9px; background: var(--color-teal); color: #fff; border: 2px solid #fff; box-shadow: 0 2px 6px rgb(0 0 0 / 0.35); font-size: 15px; }
+.ps-postman { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 999px; background: var(--color-saffron); color: #fff; border: 3px solid #fff; box-shadow: 0 4px 12px rgb(0 0 0 / 0.4); font-size: 18px; }
+@keyframes ps-pulse { from { transform: scale(0.6); opacity: 0.5; } to { transform: scale(1.8); opacity: 0; } }
+.leaflet-container { font-family: var(--font-sans); background: #EFE9DF; }
+.leaflet-popup-content-wrapper { border-radius: 14px; }
+
+/* waveform */
+@keyframes ps-wave { 0%, 100% { transform: scaleY(0.25); } 50% { transform: scaleY(1); } }
+.wave span { display: inline-block; width: 3px; margin: 0 1.5px; height: 22px; border-radius: 2px; background: currentColor; transform-origin: center; animation: ps-wave 0.9s ease-in-out infinite; }
 
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
+}
+
+/* printing a Trust Pass prints only the pass */
+@media print {
+  body * { visibility: hidden; }
+  .print-area, .print-area * { visibility: visible; }
+  .print-area { position: absolute; left: 0; top: 0; width: 100%; box-shadow: none !important; }
 }

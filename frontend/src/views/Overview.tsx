@@ -1,0 +1,270 @@
+import { useMemo, useState } from 'react';
+import { motion } from 'framer-motion';
+import { Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { ArrowRight, BadgeCheck, CloudRain, Download, Home, IndianRupee, PlayCircle, RefreshCw, Route, Snowflake, Sun, ThermometerSnowflake, Timer, TriangleAlert } from 'lucide-react';
+import { api, type Hazard } from '../api';
+import { useI18n } from '../i18n';
+import { useApp } from '../state';
+import { headline } from '../utils/risk';
+import { casesCsv, downloadFile } from '../utils/text';
+import { Button, Card, CountUp, SectionTitle, cx } from '../components/ui';
+
+const HAZ_ICON: Record<Hazard, typeof Sun> = { cold: Snowflake, heat: Sun, rain: CloudRain, calm: Sun };
+const HAZ_CLS: Record<Hazard, string> = { cold: 'text-weather bg-weather-soft', heat: 'text-high bg-high-soft', rain: 'text-weather bg-weather-soft', calm: 'text-ok bg-ok-soft' };
+
+// Per senior who no longer has to go to the bank (stated on screen in ov.saved.note).
+const QUEUE_HOURS = 2.5;
+const TRIP_KM = 12;
+const FARE_RS = 180;
+
+function BeforeAfter() {
+  const { t } = useI18n();
+  const [pos, setPos] = useState(52);
+  const Panel = ({ after }: { after?: boolean }) => (
+    <div className={cx('absolute inset-0 flex flex-col justify-between p-5 sm:p-7', after ? 'bg-gradient-to-br from-[#FFF4DC] via-[#FCE3B0] to-[#F6C77A] text-ink' : 'bg-gradient-to-br from-[#1F2B36] via-[#2E3D4B] to-[#4A5A68] text-white')}>
+      <div className={cx('flex items-center justify-between', after && 'flex-row-reverse')}>
+        <span className={cx('rounded-full px-3 py-1 text-[0.72rem] font-bold uppercase tracking-wider', after ? 'bg-teal text-white' : 'bg-white/15')}>{after ? t('ov.after') : t('ov.before')}</span>
+        <span className="num text-3xl font-semibold sm:text-4xl">{after ? t('ov.after.time') : t('ov.before.time')}</span>
+      </div>
+      <ul className={cx('space-y-2 text-[0.92rem] sm:text-base', after && 'ml-auto text-right')}>
+        {([1, 2, 3, 4] as const).map((n) => (
+          <li key={n} className={cx('flex items-center gap-2', after && 'flex-row-reverse')}>
+            {after ? <BadgeCheck size={18} className="shrink-0 text-teal" /> : <TriangleAlert size={18} className="shrink-0 text-[#FCA5A5]" />}
+            {t(`ov.${after ? 'after' : 'before'}.${n}`)}
+          </li>
+        ))}
+      </ul>
+      {!after && (
+        <div className="pointer-events-none absolute inset-0 opacity-40" style={{ background: 'radial-gradient(ellipse at 30% 20%, rgba(255,255,255,.35), transparent 60%)' }} />
+      )}
+    </div>
+  );
+  return (
+    <div className="relative h-72 select-none overflow-hidden rounded-3xl shadow-xl sm:h-80">
+      <Panel after />
+      <div className="absolute inset-0" style={{ clipPath: `inset(0 ${100 - pos}% 0 0)` }}>
+        <Panel />
+      </div>
+      <div className="pointer-events-none absolute inset-y-0 w-1 bg-white shadow-[0_0_12px_rgba(0,0,0,.4)]" style={{ left: `calc(${pos}% - 2px)` }}>
+        <div className="absolute top-1/2 left-1/2 grid h-10 w-10 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full bg-white text-ink shadow-lg">⇆</div>
+      </div>
+      <input type="range" min={4} max={96} value={pos} onChange={(e) => setPos(Number(e.target.value))} aria-label={t('ov.drag')} className="absolute inset-0 h-full w-full cursor-ew-resize opacity-0" />
+    </div>
+  );
+}
+
+function Kpi({ icon: Icon, label, value, suffix, tone, digits }: { icon: typeof Sun; label: string; value: number | null; suffix?: string; tone: string; digits?: number }) {
+  return (
+    <div className="rounded-2xl border border-line bg-card p-3.5">
+      <div className={cx('mb-2 inline-grid h-8 w-8 place-items-center rounded-xl', tone)}>
+        <Icon size={17} />
+      </div>
+      <div className="text-2xl font-semibold text-ink">
+        {value === null ? '—' : <CountUp value={value} digits={digits} />}
+        {suffix && value !== null && <span className="ml-1 text-[0.8rem] font-medium text-muted">{suffix}</span>}
+      </div>
+      <div className="text-[0.76rem] font-medium text-muted">{label}</div>
+    </div>
+  );
+}
+
+export function Overview() {
+  const { cases, districts, stats, role, run, go, setDemoStep, requestRole } = useApp();
+  const { t, tx, num, lang, time } = useI18n();
+
+  const avoided = cases.filter((c) => c.assignedChannel === 'doorstep' || c.assignedChannel === 'face').length;
+  const rescues = cases.filter((c) => c.assignedChannel === 'doorstep' && c.status === 'verified').length;
+  const live = districts.filter((d) => d.source === 'open-meteo').length;
+  const newest = districts.map((d) => d.updatedAt).sort().at(-1);
+
+  const funnel = useMemo(
+    () => [
+      { name: t('funnel.total'), v: cases.length },
+      { name: t('stage.triage'), v: cases.filter((c) => c.assignedChannel !== 'pending').length },
+      { name: t('kpi.queued'), v: cases.filter((c) => c.assignedChannel === 'doorstep' || c.assignedChannel === 'face').length },
+      { name: t('stage.verified'), v: cases.filter((c) => c.status === 'verified').length },
+    ],
+    [cases, t],
+  );
+  const districtRisk = useMemo(
+    () =>
+      districts
+        .map((d) => {
+          const mine = cases.filter((c) => c.district === d.id && c.status !== 'verified');
+          const h = headline(d);
+          return {
+            name: tx(`district.${d.id}`),
+            avg: mine.length ? Math.round(mine.reduce((s, c) => s + c.score.total, 0) / mine.length) : 0,
+            hazard: d.risk.hazard,
+            reading: h.value,
+            open: mine.length,
+          };
+        })
+        .sort((a, b) => b.avg - a.avg),
+    [districts, cases, tx],
+  );
+
+  const refreshWeather = () => {
+    if (role !== 'coordinator') return requestRole('coordinator');
+    run(() => api<{ results: { ok: boolean }[] }>('/api/districts/refresh', { method: 'POST' }), t('q.weatherDone', { n: districts.length }));
+  };
+
+  return (
+    <div className="space-y-6 p-4 lg:p-6">
+      {/* hero */}
+      <section className="grid items-center gap-6 xl:grid-cols-[1.05fr_1fr]">
+        <div className="space-y-4">
+          <div className="inline-flex items-center gap-2 rounded-full border border-saffron/30 bg-saffron-soft px-3 py-1 text-[0.76rem] font-bold text-saffron">
+            <ThermometerSnowflake size={14} /> {t('ov.kicker')}
+          </div>
+          <motion.h1 initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="text-[1.75rem] leading-[1.12] text-ink [overflow-wrap:anywhere] sm:text-[2.7rem] sm:leading-[1.08]">
+            {t('ov.title')}
+          </motion.h1>
+          <p className="max-w-xl text-[1rem] text-muted">{t('ov.lead')}</p>
+          <div className="flex flex-wrap gap-2">
+            <Button size="lg" variant="saffron" onClick={() => setDemoStep(1)}>
+              <PlayCircle size={19} /> {t('ov.demo')}
+            </Button>
+            <Button size="lg" variant="outline" onClick={() => go('queue')}>
+              {t('ov.openQueue')} <ArrowRight size={17} />
+            </Button>
+          </div>
+        </div>
+        <div>
+          <BeforeAfter />
+          <div className="mt-1.5 text-center text-[0.74rem] text-muted">{t('ov.drag')}</div>
+        </div>
+      </section>
+
+      {/* pulse */}
+      <Card className="p-4 sm:p-5">
+        <SectionTitle
+          aside={
+            <div className="flex flex-wrap items-center gap-2">
+              <span className={cx('inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[0.72rem] font-bold', live ? 'bg-ok-soft text-ok' : 'bg-ink/5 text-muted')}>
+                <span className={cx('h-2 w-2 rounded-full', live ? 'animate-pulse bg-ok' : 'bg-muted')} />
+                {live ? t('ov.pulse.live') : t('ov.pulse.seed')}
+                {newest && live > 0 && <span className="num font-medium">· {time(newest)}</span>}
+              </span>
+              <Button size="sm" variant="outline" onClick={refreshWeather}>
+                <RefreshCw size={14} /> {t('ov.liveWeather')}
+              </Button>
+            </div>
+          }
+        >
+          {t('ov.pulse')}
+        </SectionTitle>
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
+          <Kpi icon={TriangleAlert} tone="bg-crit-soft text-crit" label={t('kpi.critical')} value={stats?.critical ?? 0} />
+          <Kpi icon={Timer} tone="bg-teal-soft text-teal" label={t('kpi.hours')} value={avoided * QUEUE_HOURS} digits={1} suffix="h" />
+          <Kpi icon={Home} tone="bg-saffron-soft text-saffron" label={t('kpi.rescues')} value={rescues} />
+          <Kpi icon={Route} tone="bg-weather-soft text-weather" label={t('kpi.response')} value={stats?.avgResponseMin ?? null} suffix="min" />
+          <Kpi icon={BadgeCheck} tone="bg-ok-soft text-ok" label={t('kpi.restored')} value={stats?.pensionsRestored ?? 0} />
+        </div>
+        <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-7">
+          {districts.map((d) => {
+            const h = headline(d);
+            const Icon = HAZ_ICON[h.hazard];
+            return (
+              <div key={d.id} className="rounded-xl border border-line bg-canvas p-2.5">
+                <div className="truncate text-[0.8rem] font-semibold">{tx(`district.${d.id}`)}</div>
+                <div className="flex items-center justify-between gap-1">
+                  <span className="num text-[1.05rem] font-semibold">{h.value}</span>
+                  <span className={cx('grid h-6 w-6 place-items-center rounded-lg', HAZ_CLS[h.hazard])} title={tx(`hazard.${h.hazard}`)}>
+                    <Icon size={14} />
+                  </span>
+                </div>
+                <div className="text-[0.68rem] text-muted">{tx(`hazard.${h.hazard}`)}</div>
+              </div>
+            );
+          })}
+        </div>
+      </Card>
+
+      {/* analytics */}
+      <section className="grid gap-4 xl:grid-cols-3">
+        <Card className="p-4">
+          <SectionTitle>{t('ov.funnel')}</SectionTitle>
+          <div className="h-56">
+            <ResponsiveContainer>
+              <BarChart data={funnel} layout="vertical" margin={{ left: 4, right: 28, top: 4, bottom: 4 }}>
+                <CartesianGrid horizontal={false} stroke="#E7E0D5" strokeDasharray="2 4" />
+                <XAxis type="number" hide />
+                <YAxis type="category" dataKey="name" width={112} tick={{ fontSize: 12, fill: '#4B5B63' }} axisLine={false} tickLine={false} />
+                <Tooltip cursor={{ fill: 'rgba(15,94,89,.06)' }} formatter={(v) => [num(Number(v)), '']} separator="" />
+                <Bar dataKey="v" fill="#0F5E59" radius={[0, 4, 4, 0]} barSize={22} label={{ position: 'right', fontSize: 12, fill: '#10212B' }} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </Card>
+
+        <Card className="p-4">
+          <SectionTitle>{t('ov.districtRisk')}</SectionTitle>
+          <div className="h-56">
+            <ResponsiveContainer>
+              <BarChart data={districtRisk} margin={{ left: -18, right: 4, top: 8, bottom: 4 }}>
+                <CartesianGrid vertical={false} stroke="#E7E0D5" strokeDasharray="2 4" />
+                <XAxis dataKey="name" tick={{ fontSize: 10.5, fill: '#4B5B63' }} interval={0} angle={-25} textAnchor="end" height={48} axisLine={false} tickLine={false} />
+                <YAxis domain={[0, 100]} tick={{ fontSize: 11, fill: '#4B5B63' }} axisLine={false} tickLine={false} />
+                <Tooltip
+                  cursor={{ fill: 'rgba(15,94,89,.06)' }}
+                  content={({ active, payload }) => {
+                    const p = active && payload?.[0]?.payload as (typeof districtRisk)[number] | undefined;
+                    if (!p) return null;
+                    return (
+                      <div className="rounded-xl border border-line bg-card px-3 py-2 text-[0.8rem] shadow-lg">
+                        <div className="font-bold">{p.name}</div>
+                        <div>{t('ov.avgScore')}: <span className="num font-semibold">{p.avg}</span></div>
+                        <div>{tx(`hazard.${p.hazard}`)}: <span className="num font-semibold">{p.reading}</span></div>
+                      </div>
+                    );
+                  }}
+                />
+                <Bar dataKey="avg" radius={[4, 4, 0, 0]} barSize={24}>
+                  {districtRisk.map((d) => (
+                    <Cell key={d.name} fill={d.avg >= 65 ? '#B91C1C' : d.avg >= 40 ? '#C2410C' : '#15803D'} />
+                  ))}
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+          <div className="flex flex-wrap gap-3 text-[0.72rem] text-muted">
+            {(['critical', 'high', 'routine'] as const).map((b) => (
+              <span key={b} className="inline-flex items-center gap-1">
+                <span className={cx('h-2.5 w-2.5 rounded-sm', b === 'critical' ? 'bg-crit' : b === 'high' ? 'bg-high' : 'bg-ok')} />
+                {tx(`band.${b}`)}
+              </span>
+            ))}
+            <span>· {t('ov.avgScore')}</span>
+          </div>
+        </Card>
+
+        <Card className="flex flex-col p-4">
+          <SectionTitle>{t('ov.saved')}</SectionTitle>
+          <div className="grid flex-1 gap-3">
+            {[
+              { icon: Timer, v: avoided * QUEUE_HOURS, d: 1, label: t('ov.saved.hours'), cls: 'text-teal' },
+              { icon: Route, v: avoided * TRIP_KM, d: 0, label: t('ov.saved.km'), cls: 'text-weather' },
+              { icon: IndianRupee, v: avoided * FARE_RS, d: 0, label: t('ov.saved.money'), cls: 'text-saffron', pre: '₹' },
+            ].map((s) => (
+              <div key={s.label} className="flex items-center gap-3 rounded-2xl bg-canvas p-3">
+                <s.icon size={22} className={s.cls} />
+                <div>
+                  <div className="text-2xl font-semibold">
+                    {s.pre}
+                    <CountUp value={s.v} digits={s.d} />
+                  </div>
+                  <div className="text-[0.78rem] text-muted">{s.label}</div>
+                </div>
+              </div>
+            ))}
+          </div>
+          <p className="mt-3 text-[0.72rem] text-muted">{t('ov.saved.note')}</p>
+          <Button size="sm" variant="outline" className="mt-3" onClick={() => downloadFile(`pramansetu-report-${lang}.csv`, casesCsv(cases, tx, lang), 'text/csv;charset=utf-8')}>
+            <Download size={15} /> {t('ov.export')}
+          </Button>
+        </Card>
+      </section>
+    </div>
+  );
+}

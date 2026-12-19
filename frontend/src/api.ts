@@ -1,13 +1,37 @@
+import type { Lang } from './i18n';
+
 export type Role = 'coordinator' | 'volunteer' | 'agent';
-export type Channel = 'Pending triage' | 'IPPB Doorstep' | 'Caregiver Face Auth' | 'Midday Bank Slot';
-export type Status = 'New' | 'Guidance sent' | 'Dispatched' | 'Scheduled' | 'Verified' | 'Retry';
-export type Band = 'Critical' | 'High' | 'Routine';
+export type Channel = 'pending' | 'doorstep' | 'face' | 'midday';
+export type Status = 'new' | 'guidance' | 'dispatched' | 'scheduled' | 'verified';
+export type Band = 'critical' | 'high' | 'routine';
+export type Hazard = 'cold' | 'heat' | 'rain' | 'calm';
+export type PhoneType = 'keypad' | 'own' | 'family';
+export type Biometric = 'failed' | 'not_tried' | 'worked' | 'face_failed';
+export type Mobility = 'housebound' | 'with_help' | 'can_travel';
+export type Category = 'family' | 'super' | 'state' | 'central' | 'epfo';
+export type LatLon = [number, number];
+
+export interface ScorePart {
+  key: 'cold' | 'heat' | 'rain' | 'age' | 'fp_failed' | 'not_tried' | 'housebound' | 'alone' | 'widow' | 'keypad' | 'days';
+  pts: number;
+  v?: number;
+}
 
 export interface Score {
   total: number;
   band: Band;
-  parts: { label: string; pts: number }[];
+  parts: ScorePart[];
+  weatherPts: number;
   daysWithoutPension: number;
+}
+
+export interface AuditEntry {
+  at: string;
+  role: Role | 'ivr';
+  lang: Lang;
+  event: string;
+  params?: Record<string, string | number>;
+  actor?: string;
 }
 
 export interface Case {
@@ -15,104 +39,192 @@ export interface Case {
   name: string;
   age: number;
   district: string;
-  districtName: string;
   wardPin: string;
-  category: string;
+  lang: Lang;
+  category: Category;
   widow: boolean;
   livingAlone: boolean;
-  phoneType: 'Keypad' | 'Own smartphone' | 'Family smartphone';
-  biometricStatus: string;
-  mobility: string;
+  phoneType: PhoneType;
+  biometricStatus: Biometric;
+  mobility: Mobility;
   schemeRequiresNonRemarriage: boolean;
-  intakeChannel: string;
+  intakeChannel: 'volunteer' | 'ivr' | 'voice' | 'caregiver';
   status: Status;
   assignedChannel: Channel;
   escalated?: boolean;
+  wantsVolunteerCallback?: boolean;
+  priorityRetry?: boolean;
+  retryPlan?: 'next_day' | 'iris_face';
   batchId?: string;
   slot?: string;
+  safetyCode?: string;
   notes: string;
+  callbackPhone: string | null;
+  location: LatLon | null;
   createdAt: string;
-  history: { at: string; role: string; text: string }[];
+  assignedAt?: string;
+  verifiedAt?: string;
+  history: AuditEntry[];
   score: Score;
-  recommendation: { channel: Exclude<Channel, 'Pending triage'>; reasons: string[] };
+  recommendation: { channel: Exclude<Channel, 'pending'>; reasons: string[] };
 }
 
 export interface District {
   id: string;
   code: string;
-  name: string;
+  state: string;
+  lang: Lang;
+  lat: number;
+  lon: number;
+  hub: LatLon;
   minTempC: number;
-  source: string;
+  maxTempC: number;
+  rainMm: number;
+  source: 'seed' | 'open-meteo';
   updatedAt: string;
+  risk: { hazard: Hazard; pts: number; value: number | null };
 }
 
 export interface Stats {
+  total: number;
   critical: number;
   doorstepQueued: number;
-  faceAuthDiverted: number;
+  faceAuth: number;
+  midday: number;
+  awaitingTriage: number;
   pensionsRestored: number;
-  total: number;
+  avgResponseMin: number | null;
 }
 
-export interface Briefing {
-  source: 'bedrock' | 'template';
-  model?: string;
-  note?: string;
-  recommendedPath: string;
-  recommendedPathHi: string;
-  urgencySummary: string;
-  schemeChecklist: string[];
-  biometricTips: string[];
-  bilingualScript: { hi: string; en: string };
+export interface Stop {
+  caseId: string;
+  name: string;
+  age: number;
+  lang: Lang;
+  slot: string;
+  status: Status;
+  score: number;
+  band: Band;
+  biometricStatus: Biometric;
+  location: LatLon;
+  priorityRetry: boolean;
 }
 
 export interface Batch {
   id: string;
   district: string;
-  districtName: string;
   wardPin: string;
+  hub: LatLon;
   window: string;
   claimedBy: string | null;
-  stops: { caseId: string; name: string; age: number; slot: string | null; status: Status; score: number; band: Band; biometricStatus: string }[];
+  claimedAt: string | null;
+  stops: Stop[];
+  routeKm: number;
+  separateKm: number;
+  savedKm: number;
+  durationMin: number;
+  endsAt: string;
+  withinWindow: boolean;
 }
+
+export type Briefing =
+  | { source: 'template'; note?: string }
+  | {
+      source: 'bedrock';
+      model: string;
+      lang: Lang;
+      urgencySummary: string;
+      checklist: string[];
+      tips: string[];
+      script: string;
+      scriptEnglish: string | null;
+    };
 
 export interface Health {
   ok: boolean;
-  store: 'dynamodb' | 'memory';
+  platform: 'aws-lambda' | 'render' | 'vercel' | 'local';
+  region: string | null;
+  store: 'dynamodb' | 'file' | 'memory';
+  storeDurable: boolean;
   ai: 'bedrock' | 'template';
-  tts: 'polly' | 'browser';
-  region: string;
   model: string | null;
+  tts: 'polly' | 'browser';
+  ttsLangs: string[];
+  weather: { source: 'open-meteo' | 'seed'; live: number; total: number; updatedAt: string | null };
+  time: string;
 }
 
-const BASE = (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/$/, '') ?? '';
+export interface IntakeFlags {
+  pensionStopped: boolean;
+  fingerprintFailed: boolean;
+  housebound: boolean;
+  livingAlone: boolean;
+  widow: boolean;
+  age: number | null;
+}
 
-let currentRole: Role = 'coordinator';
-export const setApiRole = (r: Role) => {
-  currentRole = r;
-};
+// ---------- client ----------
+const BASE = (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/$/, '') ?? '';
 
 export class ApiError extends Error {
   status: number;
-  constructor(status: number, message: string) {
+  code: string;
+  constructor(status: number, code: string, message: string) {
     super(message);
     this.status = status;
+    this.code = code;
   }
 }
 
-export async function api<T>(path: string, init?: { method?: string; body?: unknown }): Promise<T> {
-  const r = await fetch(`${BASE}${path}`, {
-    method: init?.method ?? 'GET',
-    headers: { 'content-type': 'application/json', 'x-demo-role': currentRole },
-    body: init?.body ? JSON.stringify(init.body) : undefined,
-  });
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new ApiError(r.status, j.error ?? `Request failed (${r.status})`);
-  return j as T;
+export interface Session {
+  role: Role;
+  pin: string;
+  agentName: string;
+  lang: Lang;
 }
 
-export const ROLE_LABEL: Record<Role, string> = {
-  coordinator: 'District Coordinator',
-  volunteer: 'Referral Volunteer',
-  agent: 'Authorized Agent',
+let session: Session = { role: 'coordinator', pin: '', agentName: '', lang: 'en' };
+export const setApiSession = (s: Session) => {
+  session = s;
 };
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * fetch wrapper: sends role, PIN and language; retries network failures and 502/503/504
+ * (free hosts wake up from sleep) with backoff, reporting each retry to onRetry.
+ */
+export async function api<T>(
+  path: string,
+  init: RequestInit & { json?: unknown; retries?: number; onRetry?: (n: number) => void } = {},
+): Promise<T> {
+  const { json, retries = 0, onRetry, ...rest } = init;
+  const headers: Record<string, string> = {
+    'x-demo-role': session.role,
+    'x-lang': session.lang,
+    ...(session.pin ? { 'x-demo-pin': session.pin } : {}),
+    ...(session.agentName ? { 'x-demo-agent': session.agentName } : {}),
+  };
+  if (json !== undefined) headers['content-type'] = 'application/json';
+  for (let attempt = 0; ; attempt++) {
+    let res: Response;
+    try {
+      res = await fetch(`${BASE}${path}`, { ...rest, headers: { ...headers, ...(rest.headers as Record<string, string>) }, body: json !== undefined ? JSON.stringify(json) : rest.body });
+    } catch {
+      if (attempt < retries) {
+        onRetry?.(attempt + 1);
+        await sleep(Math.min(8000, 1500 * (attempt + 1)));
+        continue;
+      }
+      throw new ApiError(0, 'NETWORK', 'Network problem');
+    }
+    if ([502, 503, 504].includes(res.status) && attempt < retries) {
+      onRetry?.(attempt + 1);
+      await sleep(Math.min(8000, 1500 * (attempt + 1)));
+      continue;
+    }
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new ApiError(res.status, body.code ?? 'SERVER', body.error ?? res.statusText);
+    return body as T;
+  }
+}
