@@ -1,14 +1,22 @@
-// AI on Amazon Bedrock (Converse API):
+// AI for:
 //  1. preparation briefings written in the senior's or officer's language
 //  2. turning a spoken sentence ("నా పెన్షన్ ఆగిపోయింది") into urgency flags
-// When Bedrock is not configured (or fails), both fall back to deterministic logic and the
-// response says so. The template briefing itself is composed by the frontend from its
+// Provider, first match wins: Amazon Bedrock (BEDROCK_MODEL_ID, the AWS deploy), then
+// Google Gemini (GEMINI_API_KEY, handy on Render), then deterministic templates/keywords.
+// When the model fails, both fall back to deterministic logic and the response says so. The template briefing itself is composed by the frontend from its
 // translations, so it reads naturally in all 7 languages.
 // No ID numbers (Aadhaar, PPO, account, OTP) are ever sent to the model: we never collect them.
 
-const MODEL = process.env.BEDROCK_MODEL_ID;
-export const aiMode = MODEL ? 'bedrock' : 'template';
-export const aiModel = MODEL ?? null;
+// Placeholder values copied from .env.example count as not set.
+const realKey = (v) => (v && !/^YOUR_/i.test(v.trim()) ? v.trim() : null);
+const BEDROCK_MODEL = process.env.BEDROCK_MODEL_ID?.trim() || null;
+const GEMINI_KEY = realKey(process.env.GEMINI_API_KEY);
+// "gemini-flash-latest" is Google's alias for the current Flash model.
+const GEMINI_MODEL = process.env.GEMINI_MODEL?.trim() || 'gemini-flash-latest';
+export const aiMode = BEDROCK_MODEL ? 'bedrock' : GEMINI_KEY ? 'gemini' : 'template';
+export const aiModel = BEDROCK_MODEL ?? (GEMINI_KEY ? GEMINI_MODEL : null);
+const MODEL = aiModel;
+export const aiStats = { ok: 0, failed: 0, lastError: null, lastOkAt: null };
 
 export const LANG_NAME = {
   en: 'English',
@@ -27,12 +35,42 @@ function extractJson(text) {
   return JSON.parse(text.slice(a, b + 1));
 }
 
+async function gemini(system, user, maxTokens) {
+  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(GEMINI_MODEL)}:generateContent`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-goog-api-key': GEMINI_KEY },
+    body: JSON.stringify({
+      systemInstruction: { parts: [{ text: system }] },
+      contents: [{ role: 'user', parts: [{ text: user }] }],
+      // thinking models spend part of the budget before answering
+      generationConfig: { temperature: 0.2, maxOutputTokens: maxTokens + 2048, responseMimeType: 'application/json' },
+    }),
+    signal: AbortSignal.timeout(25000),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error(`Gemini ${r.status}: ${j?.error?.message ?? 'error'}`), { name: 'GeminiError' });
+  return (j.candidates?.[0]?.content?.parts ?? []).filter((p) => !p.thought).map((p) => p.text ?? '').join('');
+}
+
 async function converse(system, user, maxTokens = 1400) {
+  try {
+    const out = aiMode === 'gemini' ? await gemini(system, user, maxTokens) : await bedrock(system, user, maxTokens);
+    aiStats.ok++;
+    aiStats.lastOkAt = new Date().toISOString();
+    return out;
+  } catch (e) {
+    aiStats.failed++;
+    aiStats.lastError = String(e.message ?? e).slice(0, 160);
+    throw e;
+  }
+}
+
+async function bedrock(system, user, maxTokens) {
   const { BedrockRuntimeClient, ConverseCommand } = await import('@aws-sdk/client-bedrock-runtime');
   const br = new BedrockRuntimeClient({});
   const r = await br.send(
     new ConverseCommand({
-      modelId: MODEL,
+      modelId: BEDROCK_MODEL,
       system: [{ text: system }],
       messages: [{ role: 'user', content: [{ text: user }] }],
       inferenceConfig: { maxTokens, temperature: 0.2 },
@@ -43,7 +81,7 @@ async function converse(system, user, maxTokens = 1400) {
 
 const strings = (x) => Array.isArray(x) && x.length > 0 && x.every((s) => typeof s === 'string');
 
-// Returns {source:'bedrock', ...} or {source:'template', note?}. The frontend renders the
+// Returns {source:'bedrock'|'gemini', ...} or {source:'template', note?}. The frontend renders the
 // template itself when source is 'template'.
 export async function aiBriefing(c, rec, score, districtName, lang = 'en') {
   if (!MODEL) return { source: 'template' };
@@ -92,7 +130,7 @@ export async function aiBriefing(c, rec, score, districtName, lang = 'en') {
       throw new Error('model reply missing fields');
     }
     return {
-      source: 'bedrock',
+      source: aiMode,
       model: MODEL,
       lang,
       urgencySummary: j.urgencySummary,
@@ -102,8 +140,8 @@ export async function aiBriefing(c, rec, score, districtName, lang = 'en') {
       scriptEnglish: typeof j.scriptEnglish === 'string' ? j.scriptEnglish : null,
     };
   } catch (e) {
-    console.error('bedrock briefing failed, using template', e);
-    return { source: 'template', note: `Bedrock unavailable: ${e.name ?? 'error'}` };
+    console.error(`${aiMode} briefing failed, using template`, e);
+    return { source: 'template', note: `${aiMode === 'gemini' ? 'Gemini' : 'Bedrock'} unavailable: ${e.name ?? 'error'}` };
   }
 }
 
@@ -117,10 +155,22 @@ const KEYWORDS = {
   widow: /widow|husband (died|passed|is no more)|विधवा|पति.{0,10}(नहीं|गुज़र|गुजर)|వితంతు|భర్త.{0,10}(చనిపో|పోయారు|లేరు)|விதவை|கணவர்.{0,10}(இறந்|இல்லை)|ವಿಧವೆ|ಪತಿ.{0,10}(ತೀರಿ|ನಿಧನ)|বিধবা|স্বামী.{0,10}(মারা|নেই)|पती.{0,10}(वारले|गेले)/i,
 };
 
+// District names as people say them, in the scripts of the pilot states.
+const DISTRICT_WORDS = {
+  lucknow: /lucknow|लखनऊ|लखनउ|లక్నో|லக்னோ/i,
+  kanpur: /kanpur|कानपुर|కాన్పూర్|கான்பூர்/i,
+  patna: /patna|पटना|పాట్నా|பாட்னா|পাটনা/i,
+  hyderabad: /hyderabad|हैदराबाद|హైదరాబాద్|హైదరాబాదు|ஹைதராபாத்|ಹೈದರಾಬಾದ್/i,
+  warangal: /warangal|वारंगल|వరంగల్|వరంగల్లు|வாரங்கல்/i,
+  vijayawada: /vijayawada|bezawada|विजयवाड़ा|విజయవాడ|బెజవాడ|விஜயவாடா/i,
+  chennai: /chennai|madras|चेन्नई|చెన్నై|சென்னை|மெட்ராஸ்|ಚೆನ್ನೈ/i,
+};
+export const detectDistrict = (text) => Object.entries(DISTRICT_WORDS).find(([, re]) => re.test(text))?.[0] ?? null;
+
 export function keywordIntake(text) {
   const flags = Object.fromEntries(Object.entries(KEYWORDS).map(([k, re]) => [k, re.test(text)]));
   const ageMatch = text.match(/\b(6\d|7\d|8\d|9\d|10\d)\b/);
-  return { ...flags, age: ageMatch ? Number(ageMatch[1]) : null };
+  return { ...flags, age: ageMatch ? Number(ageMatch[1]) : null, districtId: detectDistrict(text) };
 }
 
 export async function parseIntake(text, lang = 'en') {
@@ -131,7 +181,8 @@ export async function parseIntake(text, lang = 'en') {
     'in any Indian language, and extract facts as JSON. Never guess; use false or null when not said. Reply with JSON only.';
   const user =
     `Language hint: ${LANG_NAME[lang] ?? 'unknown'}\nSentence: ${JSON.stringify(text)}\n\n` +
-    'Return {"pensionStopped": boolean, "fingerprintFailed": boolean, "housebound": boolean, "livingAlone": boolean, "widow": boolean, "age": number|null, "summaryEnglish": string}';
+    `Districts (use the id, or null if no place is named): ${Object.keys(DISTRICT_WORDS).join(', ')}\n` +
+    'Return {"pensionStopped": boolean, "fingerprintFailed": boolean, "housebound": boolean, "livingAlone": boolean, "widow": boolean, "age": number|null, "districtId": string|null, "summaryEnglish": string}';
   try {
     const j = extractJson(await converse(system, user, 300));
     const flags = {
@@ -141,10 +192,11 @@ export async function parseIntake(text, lang = 'en') {
       livingAlone: !!j.livingAlone,
       widow: !!j.widow,
       age: Number.isInteger(j.age) && j.age >= 50 && j.age <= 115 ? j.age : null,
+      districtId: j.districtId in DISTRICT_WORDS ? j.districtId : detectDistrict(text),
     };
-    return { source: 'bedrock', model: MODEL, flags, summary: typeof j.summaryEnglish === 'string' ? j.summaryEnglish : null };
+    return { source: aiMode, model: MODEL, flags, summary: typeof j.summaryEnglish === 'string' ? j.summaryEnglish : null };
   } catch (e) {
-    console.error('bedrock intake failed, using keywords', e);
+    console.error(`${aiMode} intake failed, using keywords`, e);
     return fallback;
   }
 }

@@ -9,6 +9,11 @@ Parameters:
     Type: String
     Default: us.amazon.nova-lite-v1:0
     Description: Bedrock model or inference profile for the Converse API. The default works in us-east-1, us-east-2 and us-west-2.
+  SarvamApiKey:
+    Type: String
+    Default: ''
+    NoEcho: true
+    Description: Optional Sarvam AI key for natural Telugu, Tamil, Kannada, Bengali and Marathi voices (Polly covers Hindi and English).
   AllowedOrigin:
     Type: String
     Default: '*'
@@ -25,6 +30,7 @@ Globals:
         TABLE_NAME: !Ref Table
         BEDROCK_MODEL_ID: !Ref BedrockModelId
         TTS: polly
+        SARVAM_API_KEY: !Ref SarvamApiKey
 
 Resources:
   Table:

@@ -161,3 +161,47 @@ test('api: PIN sign-in, privacy guard, safety code, missed visit, audit trail', 
   assert.equal(h.body.store, 'memory');
   assert.equal(h.body.platform, 'local');
 });
+
+test('voice-parse: a Telugu sentence becomes a case with flags, district and an SMS safety code', async () => {
+  const r = await call('POST', '/api/voice-parse', {
+    text: 'నా పెన్షన్ ఆగిపోయింది, నేను ఒంటరిగా ఉంటున్నాను, వేలిముద్ర పడలేదు. మేము వరంగల్ లో ఉంటాము',
+    lang: 'te',
+    name: 'Lakshmi',
+    age: 81,
+    district: 'hyderabad',
+    wardPin: '500002',
+  }, 'volunteer');
+  assert.equal(r.status, 201);
+  assert.equal(r.body.fields.livingAlone, true);
+  assert.equal(r.body.fields.fingerprintFailed, true);
+  assert.equal(r.body.fields.pensionStopped, true);
+  assert.equal(r.body.fields.districtId, 'warangal');
+  assert.equal(r.body.case.district, 'warangal');
+  assert.equal(r.body.case.intakeChannel, 'voice');
+  assert.match(r.body.smsCode, /^\d{4}$/);
+  assert.equal(r.body.case.safetyCode, undefined, 'volunteers never see the code');
+  assert.ok(r.body.rank >= 1);
+});
+
+test('voice-parse refuses Aadhaar-like numbers before any AI call', async () => {
+  const r = await call('POST', '/api/voice-parse', { text: 'my aadhaar is 1234 5678 9012', lang: 'en', name: 'X Y', age: 80, district: 'lucknow' }, 'volunteer');
+  assert.equal(r.status, 422);
+  assert.equal(r.body.code, 'PRIVACY_AADHAAR');
+});
+
+test('tts without a Sarvam key falls back honestly; health reports the voice setup', async () => {
+  const t = await call('POST', '/api/tts', { text: 'నమస్తే', lang: 'te' });
+  assert.equal(t.status, 200);
+  assert.equal(t.body.ok, false);
+  assert.equal(t.body.fallback, true);
+  const h = await call('GET', '/api/health');
+  assert.equal(h.body.tts, 'browser');
+  assert.equal(h.body.stt, 'browser');
+  assert.deepEqual(h.body.ttsLangs, []);
+});
+
+test('ivr call returns the caller SMS safety code', async () => {
+  const r = await call('POST', '/api/ivr', { option: 2, name: 'Ramesh', age: 84, district: 'lucknow', wardPin: '226004', lang: 'hi', callbackPhone: '9000000001', housebound: true }, 'volunteer');
+  assert.equal(r.status, 201);
+  assert.match(r.body.smsCode, /^\d{4}$/);
+});

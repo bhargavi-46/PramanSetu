@@ -2,11 +2,11 @@
 // The same handler runs on any Node host through dev-server.mjs (local, Render, ...).
 import { store, storeMode } from './store.mjs';
 import { scoreCase, recommendChannel, weatherRisk } from './scoring.mjs';
-import { aiBriefing, aiMode, aiModel, parseIntake } from './triage.mjs';
+import { aiBriefing, aiMode, aiModel, aiStats, parseIntake } from './triage.mjs';
 import { buildBatches } from './batches.mjs';
 import { refreshDistricts } from './coldwave.mjs';
-import { synthesize, ttsMode, POLLY_LANGS } from './tts.mjs';
-import { DEC1, DISTRICT_IDS, pointFor, safetyCode } from './seed.mjs';
+import { synthesize, transcribe, ttsMode, ttsLangs, ttsModel, ttsSpeaker, sttMode, voiceStats } from './tts.mjs';
+import { DEC1, DISTRICTS, DISTRICT_IDS, PINS as WARD_POINTS, pointFor, safetyCode } from './seed.mjs';
 
 const LANGS = ['en', 'te', 'hi', 'ta', 'kn', 'bn', 'mr'];
 const CHANNELS = ['doorstep', 'face', 'midday'];
@@ -144,6 +144,42 @@ function validateNewCase(b) {
 
 const oneOf = (v, list, dflt) => (list.includes(v) ? v : dflt);
 
+// The nearest known ward pin code to a district centre (used when a caller names a district).
+function defaultPin(district) {
+  const d = DISTRICTS.find((x) => x.id === district);
+  const near = Object.entries(WARD_POINTS)
+    .map(([pin, [la, lo]]) => [pin, Math.hypot(la - d.lat, lo - d.lon)])
+    .sort((a, b) => a[1] - b[1])[0];
+  return near?.[0] ?? '000000';
+}
+
+// A caller's own spoken or keypad request: create the case and its Trust Pass safety code.
+// The code goes back to the caller once, as the SMS they receive; staff other than the
+// coordinator never see it.
+async function phoneIntake(body, ctx, voice, extraLog) {
+  const c = await createCase(
+    {
+      ...body,
+      consentConfirmed: true,
+      phoneType: 'keypad',
+      biometricStatus: body.fingerprintFailed ? 'failed' : 'not_tried',
+      mobility: body.housebound ? 'housebound' : 'with_help',
+      notes: '',
+    },
+    ctx,
+    voice ? 'voice' : 'ivr',
+  );
+  c.safetyCode = safetyCode();
+  c.wantsVolunteerCallback = body.option === 4;
+  c.ivrOption = body.option;
+  log(c, { ...ctx, role: 'ivr', lang: c.lang }, voice ? 'voice_call' : 'ivr_call', { option: body.option, ...extraLog });
+  await store.putCase(c);
+  const { cases } = await enrichedCases();
+  const rank = cases.findIndex((x) => x.id === c.id) + 1;
+  const full = cases.find((x) => x.id === c.id);
+  return { case: visible(full, ctx.role), rank, smsCode: c.safetyCode };
+}
+
 async function createCase(body, ctx, intakeChannel) {
   const { name, age } = validateNewCase(body);
   const wardPin = String(body.wardPin);
@@ -189,8 +225,13 @@ async function route(method, path, body, query, ctx) {
       storeDurable: storeMode === 'dynamodb' || (storeMode === 'file' && platform === 'local'),
       ai: aiMode,
       model: aiModel,
+      aiCalls: aiStats,
       tts: ttsMode,
-      ttsLangs: ttsMode === 'polly' ? POLLY_LANGS : [],
+      ttsLangs,
+      ttsModel,
+      ttsSpeaker,
+      stt: sttMode,
+      voiceCalls: voiceStats,
       weather: {
         source: live.length ? 'open-meteo' : 'seed',
         live: live.length,
@@ -313,26 +354,36 @@ async function route(method, path, body, query, ctx) {
   if (method === 'POST' && path === '/api/ivr') {
     const option = Number(body.option);
     if (![1, 2, 4].includes(option)) throw new HttpError(400, 'VALIDATION', 'Unknown IVR option');
-    const c = await createCase(
-      {
-        ...body,
-        consentConfirmed: true,
-        phoneType: 'keypad',
-        biometricStatus: body.fingerprintFailed ? 'failed' : 'not_tried',
-        mobility: body.housebound ? 'housebound' : 'with_help',
-        notes: '',
-      },
+    return json(201, await phoneIntake({ ...body, option }, ctx, !!body.voice));
+  }
+
+  // Speak naturally: one sentence in any of the 7 languages -> urgency fields -> a new case.
+  if (method === 'POST' && path === '/api/voice-parse') {
+    const text = String(body.text ?? '').trim().slice(0, 400);
+    if (!text) throw new HttpError(400, 'VALIDATION', 'text required');
+    guard(text);
+    const lang = oneOf(body.lang, LANGS, ctx.lang);
+    const parsed = await parseIntake(text, lang);
+    const f = parsed.flags;
+    const districtId = f.districtId && f.districtId !== body.district ? f.districtId : oneOf(body.district, DISTRICT_IDS, null);
+    const fields = {
+      livingAlone: f.livingAlone,
+      fingerprintFailed: f.fingerprintFailed,
+      housebound: f.housebound,
+      pensionStopped: f.pensionStopped,
+      widow: f.widow || !!body.widow,
+      districtId,
+    };
+    if (body.create === false) return json(200, { source: parsed.source, fields, summary: parsed.summary ?? null });
+    if (!districtId) throw new HttpError(400, 'VALIDATION', 'Choose a district.');
+    const wardPin = districtId === body.district && /^\d{6}$/.test(String(body.wardPin ?? '')) ? String(body.wardPin) : defaultPin(districtId);
+    const out = await phoneIntake(
+      { ...body, ...fields, age: f.age ?? body.age, district: districtId, wardPin, lang, option: 2, pensionStopped: true },
       ctx,
-      body.voice ? 'voice' : 'ivr',
+      true,
+      { parsedBy: parsed.source },
     );
-    c.wantsVolunteerCallback = option === 4;
-    c.ivrOption = option;
-    log(c, { ...ctx, role: 'ivr', lang: c.lang }, body.voice ? 'voice_call' : 'ivr_call', { option });
-    await store.putCase(c);
-    const { cases } = await enrichedCases();
-    const rank = cases.findIndex((x) => x.id === c.id) + 1;
-    const full = cases.find((x) => x.id === c.id);
-    return json(201, { case: visible(full, ctx.role), rank });
+    return json(201, { source: parsed.source, fields, summary: parsed.summary ?? null, ...out });
   }
 
   if (method === 'GET' && path === '/api/ivr/status') {
@@ -413,11 +464,19 @@ async function route(method, path, body, query, ctx) {
   }
 
   if (method === 'POST' && path === '/api/tts') {
-    const text = String(body.text ?? '');
+    const text = String(body.text ?? '').trim();
     if (!text) throw new HttpError(400, 'VALIDATION', 'text required');
-    const audio = await synthesize(text, oneOf(body.lang, LANGS, 'en'));
-    if (!audio) return json(501, { error: 'No server voice for this language here; use the browser voice.', code: 'NO_TTS' });
-    return json(200, { audio, format: 'mp3', voice: 'Kajal (Amazon Polly)' });
+    guard(text);
+    return json(200, await synthesize(text, oneOf(body.lang, LANGS, 'en')));
+  }
+
+  if (method === 'POST' && path === '/api/stt') {
+    const audio = String(body.audioBase64 ?? '');
+    if (!audio) throw new HttpError(400, 'VALIDATION', 'audioBase64 required');
+    if (audio.length > 3_000_000) throw new HttpError(413, 'VALIDATION', 'Recording too long; keep it under 20 seconds.');
+    const r = await transcribe(audio, body.mimeType, oneOf(body.lang, LANGS, 'en'));
+    if (r.ok) guard(r.transcript);
+    return json(200, r);
   }
 
   throw new HttpError(404, 'NOT_FOUND', `No route for ${method} ${path}`);
