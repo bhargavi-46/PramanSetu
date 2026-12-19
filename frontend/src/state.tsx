@@ -202,6 +202,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     checkHealth();
   }, [checkHealth]);
+  // A sleeping free-tier server can miss the first check: try again once data arrives, and
+  // every 20 s until the server answers, so voices switch on without a reload.
+  useEffect(() => {
+    if (health) return;
+    if (boot === 'ready') checkHealth();
+    const id = setInterval(checkHealth, 20000);
+    return () => clearInterval(id);
+  }, [health, boot, checkHealth]);
   // Keep trying in the background if the first load failed (sleeping free host).
   useEffect(() => {
     if (boot !== 'error' && !staleSince) return;

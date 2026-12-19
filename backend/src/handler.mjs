@@ -5,7 +5,7 @@ import { scoreCase, recommendChannel, weatherRisk } from './scoring.mjs';
 import { aiBriefing, aiMode, aiModel, aiStats, parseIntake } from './triage.mjs';
 import { buildBatches } from './batches.mjs';
 import { refreshDistricts } from './coldwave.mjs';
-import { synthesize, transcribe, ttsMode, ttsLangs, ttsModel, ttsSpeaker, sttMode, voiceStats } from './tts.mjs';
+import { synthesize, transcribe, ttsMode, ttsLangs, ttsModel, ttsSpeaker, ttsGuideSpeaker, sttMode, voiceStats } from './tts.mjs';
 import { DEC1, DISTRICTS, DISTRICT_IDS, PINS as WARD_POINTS, pointFor, safetyCode } from './seed.mjs';
 
 const LANGS = ['en', 'te', 'hi', 'ta', 'kn', 'bn', 'mr'];
@@ -230,6 +230,7 @@ async function route(method, path, body, query, ctx) {
       ttsLangs,
       ttsModel,
       ttsSpeaker,
+      ttsGuideSpeaker,
       stt: sttMode,
       voiceCalls: voiceStats,
       weather: {
@@ -467,7 +468,7 @@ async function route(method, path, body, query, ctx) {
     const text = String(body.text ?? '').trim();
     if (!text) throw new HttpError(400, 'VALIDATION', 'text required');
     guard(text);
-    return json(200, await synthesize(text, oneOf(body.lang, LANGS, 'en')));
+    return json(200, await synthesize(text, oneOf(body.lang, LANGS, 'en'), body.voice === 'guide' ? 'guide' : 'calm'));
   }
 
   if (method === 'POST' && path === '/api/stt') {

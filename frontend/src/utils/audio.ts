@@ -46,8 +46,10 @@ export function browserVoiceFor(lang: Lang): SpeechSynthesisVoice | null {
 }
 
 export interface SpeakOpts {
-  /** languages the server can voice (from /api/health) */
+  /** languages the server can voice (from /api/health); empty while health is unknown */
   serverLangs: string[];
+  /** 'guide' is SOBO's bright, playful voice; 'calm' (default) is the phone line for elders */
+  voice?: 'guide' | 'calm';
   muted: boolean;
   onStart?: (mode: VoiceMode) => void;
   /** 0..1 loudness, ~60 times a second while speaking (drives SOBO's mouth) */
@@ -60,20 +62,32 @@ type TtsReply = { ok: true; provider: 'sarvam' | 'polly'; audioBase64: string; m
 
 // Same text in the same language is fetched once per page load.
 const clipCache = new Map<string, Promise<TtsReply>>();
-function fetchClip(text: string, lang: Lang) {
-  const key = `${lang}|${text}`;
+function fetchClip(text: string, lang: Lang, voice: 'guide' | 'calm' = 'calm') {
+  const key = `${voice}|${lang}|${text}`;
   let p = clipCache.get(key);
   if (!p) {
-    p = api<TtsReply>('/api/tts', { method: 'POST', json: { text, lang } }).catch((e) => ({ ok: false, fallback: true, error: String(e) }) as TtsReply);
+    p = api<TtsReply>('/api/tts', { method: 'POST', json: { text, lang, voice } }).catch((e) => ({ ok: false, fallback: true, error: String(e) }) as TtsReply);
     clipCache.set(key, p);
     p.then((r) => !r.ok && clipCache.delete(key));
   }
   return p;
 }
 /** Start fetching a clip early so it plays the moment it is needed. */
-export const preloadSpeech = (text: string, lang: Lang, serverLangs: string[]) => {
-  if (serverLangs.includes(lang)) fetchClip(text, lang);
+export const preloadSpeech = (text: string, lang: Lang, serverLangs: string[], voice: 'guide' | 'calm' = 'calm') => {
+  if (serverLangs.includes(lang)) fetchClip(text, lang, voice);
 };
+
+/** Resolves true once the shared audio engine runs. Never waits more than `ms`: a browser that
+ * has not seen a click yet keeps it paused, and audio routed through a paused engine is silent. */
+async function audioEngine(ms = 400): Promise<AudioContext | null> {
+  try {
+    ctx ??= new AudioContext();
+    if (ctx.state !== 'running') await Promise.race([ctx.resume(), new Promise((r) => setTimeout(r, ms))]);
+    return ctx.state === 'running' ? ctx : null;
+  } catch {
+    return null;
+  }
+}
 
 let current: HTMLAudioElement | null = null;
 let stopLoop: (() => void) | null = null;
@@ -107,14 +121,17 @@ async function playClip(src: string, opts: SpeakOpts) {
   current = audio;
   let analyser: AnalyserNode | null = null;
   try {
-    ctx ??= new AudioContext();
-    if (ctx.state === 'suspended') await ctx.resume();
-    const node = ctx.createMediaElementSource(audio);
-    analyser = ctx.createAnalyser();
-    analyser.fftSize = 512;
-    analyser.smoothingTimeConstant = 0.55;
-    node.connect(analyser);
-    analyser.connect(ctx.destination);
+    // Only route through the analyser when the engine is really running; otherwise the
+    // element plays straight to the speakers and the mouth uses a gentle pulse.
+    const engine = await audioEngine();
+    if (engine) {
+      const node = engine.createMediaElementSource(audio);
+      analyser = engine.createAnalyser();
+      analyser.fftSize = 512;
+      analyser.smoothingTimeConstant = 0.55;
+      node.connect(analyser);
+      analyser.connect(engine.destination);
+    }
   } catch {
     analyser = null; // plays directly; the mouth uses the gentle pulse instead
   }
@@ -168,8 +185,10 @@ export async function speak(text: string, lang: Lang, opts: SpeakOpts): Promise<
   };
   if (opts.muted) return subtitles();
 
-  if (opts.serverLangs.includes(lang)) {
-    const r = await fetchClip(text, lang);
+  // Ask the server when it can voice this language, or when we do not know yet (health still
+  // loading): it answers with a quick fallback if it has no voice.
+  if (opts.serverLangs.includes(lang) || opts.serverLangs.length === 0) {
+    const r = await fetchClip(text, lang, opts.voice);
     if (gen !== generation) return 'subtitles';
     if (r.ok) {
       opts.onStart?.(r.provider);
@@ -186,7 +205,9 @@ export async function speak(text: string, lang: Lang, opts: SpeakOpts): Promise<
       const u = new SpeechSynthesisUtterance(text);
       u.voice = voice;
       u.lang = voice.lang;
-      u.rate = 0.92;
+      // SOBO sounds brighter and a touch quicker; the phone line stays slow and clear
+      u.rate = opts.voice === 'guide' ? 1.04 : 0.92;
+      u.pitch = opts.voice === 'guide' ? 1.55 : 1;
       u.onboundary = (e) => opts.onProgress?.(Math.min(1, (e.charIndex + (e.charLength || 1)) / text.length));
       u.onend = () => res();
       u.onerror = () => res();

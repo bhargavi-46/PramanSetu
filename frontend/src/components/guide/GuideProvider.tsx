@@ -92,6 +92,7 @@ export function GuideProvider({ children }: { children: ReactNode }) {
       setMood('talk');
       await speak(text, lang, {
         serverLangs,
+        voice: 'guide',
         muted: !prefs.voice,
         onStart: (mode) => id === sayId.current && setSpeech((s) => (s ? { ...s, mode } : s)),
         onLevel: (l) => {
@@ -124,7 +125,7 @@ export function GuideProvider({ children }: { children: ReactNode }) {
       if (view !== s.view) go(s.view);
       // fetch the next clip while this one plays
       const nxt = TOUR[n + 1];
-      if (nxt) preloadSpeech(t(nxt.text), lang, prefs.voice ? serverLangs : []);
+      if (nxt) preloadSpeech(t(nxt.text), lang, prefs.voice ? serverLangs : [], 'guide');
       sayText(t(s.text));
     },
     [view, go, sayText, t, lang, prefs.voice, serverLangs],

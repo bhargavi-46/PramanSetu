@@ -153,6 +153,7 @@ export interface Health {
   ttsLangs: string[];
   ttsModel?: string | null;
   ttsSpeaker?: string | null;
+  ttsGuideSpeaker?: string | null;
   stt?: 'sarvam' | 'browser';
   voiceCalls?: CallStats & { cacheHits: number };
   weather: { source: 'open-meteo' | 'seed'; live: number; total: number; updatedAt: string | null };

@@ -101,7 +101,7 @@ export function LiveStatus() {
                 label={t('st.tts')}
                 value={
                   <>
-                    {h.tts === 'sarvam' ? t('st.tts.sarvam', { model: h.ttsModel ?? '', voice: h.ttsSpeaker ?? '—' }) : h.tts === 'polly' ? t('st.tts.polly') : t('st.tts.browser')}
+                    {h.tts === 'sarvam' ? t('st.tts.sarvam', { model: h.ttsModel ?? '', voice: h.ttsGuideSpeaker ? `${h.ttsSpeaker ?? '—'} · SOBO ${h.ttsGuideSpeaker}` : h.ttsSpeaker ?? '—' }) : h.tts === 'polly' ? t('st.tts.polly') : t('st.tts.browser')}
                     {h.voiceCalls?.lastError && <span className="block text-[0.76rem] font-normal text-crit">{t('st.lastError', { error: h.voiceCalls.lastError })}</span>}
                     <span className="mt-1.5 flex flex-wrap items-center gap-2">
                       <button onClick={testVoice} disabled={probe === 'busy'} className="inline-flex items-center gap-1 rounded-lg border border-line-strong px-2 py-1 text-[0.76rem] font-semibold hover:border-teal disabled:opacity-50">

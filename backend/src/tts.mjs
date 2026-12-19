@@ -18,6 +18,20 @@ const SARVAM_MODEL = process.env.SARVAM_TTS_MODEL?.trim() || 'bulbul:v3';
 // personas such as simran_en_customer. With no speaker set, Sarvam uses the model's default.
 const SARVAM_SPEAKER = process.env.SARVAM_SPEAKER?.trim() || (SARVAM_MODEL === 'bulbul:v3' ? 'priya' : null);
 const SARVAM_PACE = Number(process.env.SARVAM_PACE) || 0.95;
+// SOBO, the guide character, gets his own bright, playful voice: a young voice, pitched up a
+// little, slightly quicker and more expressive. The phone line for elders keeps the calm voice.
+const GUIDE_SPEAKER = process.env.SARVAM_GUIDE_SPEAKER?.trim() || (SARVAM_MODEL === 'bulbul:v3' ? 'ritu' : null);
+const clamp = (v, lo, hi, d) => (v != null && v !== '' && Number.isFinite(Number(v)) ? Math.min(hi, Math.max(lo, Number(v))) : d);
+const GUIDE_STYLE = {
+  pitch: clamp(process.env.SARVAM_GUIDE_PITCH, -0.5, 0.5, 0.3),
+  pace: clamp(process.env.SARVAM_GUIDE_PACE, 0.5, 2, 1.08),
+  loudness: 1.15,
+  temperature: 0.75,
+};
+const VOICES = {
+  calm: { speaker: SARVAM_SPEAKER, pace: SARVAM_PACE },
+  guide: { speaker: GUIDE_SPEAKER, ...GUIDE_STYLE },
+};
 const POLLY = process.env.TTS === 'polly';
 
 export const SARVAM_LANG = { en: 'en-IN', te: 'te-IN', hi: 'hi-IN', ta: 'ta-IN', kn: 'kn-IN', bn: 'bn-IN', mr: 'mr-IN' };
@@ -27,6 +41,7 @@ export const ttsMode = SARVAM_KEY ? 'sarvam' : POLLY ? 'polly' : 'browser';
 export const ttsLangs = SARVAM_KEY ? Object.keys(SARVAM_LANG) : POLLY ? POLLY_LANGS : [];
 export const ttsModel = SARVAM_KEY ? SARVAM_MODEL : POLLY ? 'polly-neural-kajal' : null;
 export const ttsSpeaker = SARVAM_KEY ? SARVAM_SPEAKER : POLLY ? 'Kajal' : null;
+export const ttsGuideSpeaker = SARVAM_KEY ? GUIDE_SPEAKER : null;
 export const sttMode = SARVAM_KEY ? 'sarvam' : 'browser';
 
 // Last call's outcome, shown honestly on the Live Status page.
@@ -49,12 +64,13 @@ function cachePut(k, v) {
   if (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value);
 }
 
-async function sarvamTts(text, lang, speaker = SARVAM_SPEAKER) {
+async function sarvamTts(text, lang, voice = VOICES.calm, speaker = voice.speaker) {
+  const { speaker: _s, ...style } = voice;
   const body = {
     text,
     language_code: SARVAM_LANG[lang] ?? 'en-IN',
     model: SARVAM_MODEL,
-    pace: SARVAM_PACE,
+    ...style,
   };
   if (speaker) body.speaker = speaker;
   const r = await fetch('https://api.sarvam.ai/text-to-speech', {
@@ -67,7 +83,9 @@ async function sarvamTts(text, lang, speaker = SARVAM_SPEAKER) {
   if (!r.ok) {
     // A speaker that does not belong to the chosen model is a 400: retry once with the
     // model's default voice rather than going silent.
-    if (r.status === 400 && speaker && /speaker/i.test(JSON.stringify(j))) return sarvamTts(text, lang, null);
+    if (r.status === 400 && speaker && /speaker/i.test(JSON.stringify(j))) return sarvamTts(text, lang, voice, null);
+    // Any other rejected setting in the playful guide voice: fall back to the calm voice.
+    if (r.status === 400 && voice !== VOICES.calm) return sarvamTts(text, lang, VOICES.calm);
     throw new Error(`Sarvam ${r.status}: ${j?.error?.message ?? j?.message ?? 'error'}`);
   }
   const audio = Array.isArray(j.audios) ? j.audios.join('') : null;
@@ -94,20 +112,21 @@ async function pollyTts(text, lang) {
  * Returns { ok: true, provider, audioBase64, mimeType, cached } or
  * { ok: false, fallback: true, error } (the browser then speaks or shows subtitles).
  */
-export async function synthesize(rawText, lang) {
+export async function synthesize(rawText, lang, voiceName = 'calm') {
+  const voice = VOICES[voiceName] ?? VOICES.calm;
   const text = String(rawText).replace(/\s+/g, ' ').trim().slice(0, 2500);
   const provider = SARVAM_KEY ? 'sarvam' : POLLY && POLLY_LANGS.includes(lang) ? 'polly' : null;
   if (!provider) {
     return { ok: false, fallback: true, error: SARVAM_KEY || POLLY ? `No server voice for ${lang}` : 'SARVAM_API_KEY is not set' };
   }
-  const k = cacheKey(provider, ttsModel, ttsSpeaker ?? '', lang, text);
+  const k = cacheKey(provider, ttsModel, provider === 'sarvam' ? JSON.stringify(voice) : ttsSpeaker ?? '', lang, text);
   const hit = cacheGet(k);
   if (hit) {
     voiceStats.cacheHits++;
     return { ok: true, provider, ...hit, cached: true };
   }
   try {
-    const out = provider === 'sarvam' ? await sarvamTts(text, lang) : await pollyTts(text, lang);
+    const out = provider === 'sarvam' ? await sarvamTts(text, lang, voice) : await pollyTts(text, lang);
     cachePut(k, out);
     voiceStats.ok++;
     voiceStats.lastOkAt = new Date().toISOString();
