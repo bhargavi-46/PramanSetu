@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { Bot, CalendarClock, CloudSun, Database, Globe, Mic, RefreshCw, Server, Users } from 'lucide-react';
-import { useI18n, type TKey } from '../i18n';
+import { AudioLines, Bot, CalendarClock, CloudSun, Database, Globe, Mic, Play, RefreshCw, Server, Users } from 'lucide-react';
+import { translate, useI18n, type TKey } from '../i18n';
+import { speak, type VoiceMode } from '../utils/audio';
 import { useApp } from '../state';
 import { Button, Card, Skeleton, cx } from '../components/ui';
 
@@ -25,8 +26,8 @@ const BLUEPRINT: { icon: typeof Bot; key: TKey; now: (h: NonNullable<ReturnType<
   { icon: Globe, key: 'bp.web', now: () => (location.hostname.endsWith('vercel.app') ? 'Vercel' : location.hostname.includes('amplifyapp') ? 'AWS Amplify Hosting' : location.hostname), aws: 'AWS Amplify Hosting' },
   { icon: Server, key: 'bp.api', now: (h) => (h.platform === 'aws-lambda' ? 'API Gateway + Lambda' : h.platform === 'render' ? 'Render (Node 22)' : 'Node 22'), aws: 'API Gateway HTTP API + Lambda (Node 22)' },
   { icon: Database, key: 'bp.db', now: (h) => (h.store === 'dynamodb' ? 'DynamoDB' : h.store === 'file' ? 'JSON file' : 'memory'), aws: 'Amazon DynamoDB (on-demand)' },
-  { icon: Bot, key: 'bp.ai', now: (h) => (h.ai === 'bedrock' ? `Bedrock · ${h.model}` : 'templates'), aws: 'Amazon Bedrock (Nova Lite)' },
-  { icon: Mic, key: 'bp.voice', now: (h) => (h.tts === 'polly' ? 'Amazon Polly' : 'browser speechSynthesis'), aws: 'Amazon Polly (Kajal, neural)' },
+  { icon: Bot, key: 'bp.ai', now: (h) => (h.ai === 'bedrock' ? `Bedrock · ${h.model}` : h.ai === 'gemini' ? `Gemini · ${h.model}` : 'templates'), aws: 'Amazon Bedrock (Nova Lite)' },
+  { icon: Mic, key: 'bp.voice', now: (h) => (h.tts === 'sarvam' ? `Sarvam AI · ${h.ttsModel}` : h.tts === 'polly' ? 'Amazon Polly' : 'browser speechSynthesis'), aws: 'Amazon Polly (Kajal) + Sarvam AI (Indic)' },
   { icon: CloudSun, key: 'bp.weather', now: () => 'Open-Meteo', aws: 'Open-Meteo' },
   { icon: CalendarClock, key: 'bp.cron', now: (h) => (h.platform === 'aws-lambda' ? 'EventBridge Scheduler' : 'manual refresh'), aws: 'Amazon EventBridge Scheduler' },
 ];
@@ -46,6 +47,16 @@ export function LiveStatus() {
   }, []);
 
   const h = health;
+  // Plays a real Telugu sentence through the same path the guide uses, and reports the voice.
+  const [probe, setProbe] = useState<VoiceMode | 'busy' | null>(null);
+  const testVoice = async () => {
+    setProbe('busy');
+    const mode = await speak(translate('te', 'st.voiceSample'), 'te', { serverLangs: h?.ttsLangs ?? [], muted: false });
+    setProbe(mode);
+    checkHealth();
+  };
+  const voiceOk = !!h && h.tts !== 'browser' && (h.voiceCalls?.failed ?? 0) <= (h.voiceCalls?.ok ?? 0);
+  const aiOk = !!h && h.ai !== 'template' && (h.aiCalls?.failed ?? 0) <= (h.aiCalls?.ok ?? 0);
   const storeKey: TKey = !h ? 'st.db.memory' : h.store === 'dynamodb' ? 'st.db.dynamodb' : h.store === 'file' ? (h.platform === 'render' ? 'st.db.fileEphemeral' : 'st.db.file') : 'st.db.memory';
 
   return (
@@ -74,8 +85,35 @@ export function LiveStatus() {
               <Row icon={Server} label={t('st.platform')} value={t(`st.platform.${h.platform}` as TKey, { region: h.region ?? '' })} ok={h.platform === 'aws-lambda'} />
               <Row icon={RefreshCw} label={t('st.latency')} value={<span className="num">{latencyMs ?? '—'} ms</span>} ok={(latencyMs ?? 9999) < 1500} ms={null} />
               <Row icon={Database} label={t('st.db')} value={t(storeKey)} ok={h.storeDurable} />
-              <Row icon={Bot} label={t('st.ai')} value={h.ai === 'bedrock' ? t('st.ai.bedrock', { model: h.model ?? '' }) : t('st.ai.template')} ok={h.ai === 'bedrock'} />
-              <Row icon={Mic} label={t('st.tts')} value={h.tts === 'polly' ? t('st.tts.polly') : t('st.tts.browser')} ok={h.tts === 'polly'} />
+              <Row
+                icon={Bot}
+                label={t('st.ai')}
+                value={
+                  <>
+                    {h.ai === 'template' ? t('st.ai.template') : t(`st.ai.${h.ai}`, { model: h.model ?? '' })}
+                    {h.aiCalls?.lastError && <span className="block text-[0.76rem] font-normal text-crit">{t('st.lastError', { error: h.aiCalls.lastError })}</span>}
+                  </>
+                }
+                ok={aiOk}
+              />
+              <Row
+                icon={AudioLines}
+                label={t('st.tts')}
+                value={
+                  <>
+                    {h.tts === 'sarvam' ? t('st.tts.sarvam', { model: h.ttsModel ?? '', voice: h.ttsSpeaker ?? '—' }) : h.tts === 'polly' ? t('st.tts.polly') : t('st.tts.browser')}
+                    {h.voiceCalls?.lastError && <span className="block text-[0.76rem] font-normal text-crit">{t('st.lastError', { error: h.voiceCalls.lastError })}</span>}
+                    <span className="mt-1.5 flex flex-wrap items-center gap-2">
+                      <button onClick={testVoice} disabled={probe === 'busy'} className="inline-flex items-center gap-1 rounded-lg border border-line-strong px-2 py-1 text-[0.76rem] font-semibold hover:border-teal disabled:opacity-50">
+                        <Play size={12} /> {t('st.testVoice')}
+                      </button>
+                      {probe && probe !== 'busy' && <span className="text-[0.76rem] text-muted">{t('s.voice', { voice: t(`s.voice.${probe}` as TKey) })}</span>}
+                    </span>
+                  </>
+                }
+                ok={voiceOk}
+              />
+              <Row icon={Mic} label={t('st.stt')} value={h.stt === 'sarvam' ? t('st.stt.sarvam') : t('st.stt.browser')} ok={h.stt === 'sarvam'} />
               <Row
                 icon={CloudSun}
                 label={t('st.weather')}

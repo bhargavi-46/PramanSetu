@@ -6,13 +6,16 @@ import './index.css';
 import App from './App.tsx';
 import { I18nProvider } from './i18n';
 import { AppProvider } from './state';
+import { GuideProvider } from './components/guide/GuideProvider';
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <MotionConfig reducedMotion="user">
       <I18nProvider>
         <AppProvider>
-          <App />
+          <GuideProvider>
+            <App />
+          </GuideProvider>
         </AppProvider>
       </I18nProvider>
     </MotionConfig>

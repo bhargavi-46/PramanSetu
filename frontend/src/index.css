@@ -1,26 +1,26 @@
 @import "tailwindcss";
 
-/* Warm Civic Editorial + Precision Command Center */
+/* Warm Civic Editorial + Precision Command Center (60-30-10: canvas/surfaces, teal, saffron) */
 @theme {
-  --font-display: "Fraunces", "Noto Sans Telugu", "Noto Sans Devanagari", "Noto Sans Tamil", "Noto Sans Kannada", "Noto Sans Bengali", Georgia, serif;
+  --font-display: "Outfit", "Noto Sans Telugu", "Noto Sans Devanagari", "Noto Sans Tamil", "Noto Sans Kannada", "Noto Sans Bengali", system-ui, sans-serif;
   --font-sans: "Plus Jakarta Sans", "Noto Sans Telugu", "Noto Sans Devanagari", "Noto Sans Tamil", "Noto Sans Kannada", "Noto Sans Bengali", system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, monospace;
 
-  --color-canvas: #FBF8F3;
+  --color-canvas: #F6F7F6;
   --color-card: #FFFFFF;
-  --color-line: #E7E0D5;
-  --color-line-strong: #D6CBB9;
-  --color-ink: #10212B;
-  --color-muted: #4B5B63;
-  --color-teal: #0F5E59;
-  --color-teal-deep: #0A4542;
-  --color-teal-soft: #E6F1EF;
-  --color-saffron: #D97706;
-  --color-saffron-soft: #FDF3E3;
-  --color-crit: #B91C1C;
-  --color-crit-soft: #FDECEC;
-  --color-high: #C2410C;
-  --color-high-soft: #FFF1E8;
+  --color-line: #DDE2DF;
+  --color-line-strong: #C5CDC9;
+  --color-ink: #102026;
+  --color-muted: #4A5A60;
+  --color-teal: #0D5C55;
+  --color-teal-deep: #094540;
+  --color-teal-soft: #E6F3F1;
+  --color-saffron: #C2641A;
+  --color-saffron-soft: #FDF2E6;
+  --color-crit: #B42318;
+  --color-crit-soft: #FDECEA;
+  --color-high: #B54708;
+  --color-high-soft: #FEF3E8;
   --color-ok: #15803D;
   --color-ok-soft: #EAF6EE;
   --color-weather: #1D4ED8;
@@ -55,7 +55,7 @@ body {
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
 }
-h1, h2, h3 { font-family: var(--font-display); font-weight: 600; text-wrap: balance; letter-spacing: -0.01em; }
+h1, h2, h3 { font-family: var(--font-display); font-weight: 600; text-wrap: balance; letter-spacing: -0.015em; }
 /* Indian scripts read better in the sans fallback than in a Latin serif */
 :lang(te) h1, :lang(te) h2, :lang(te) h3,
 :lang(hi) h1, :lang(hi) h2, :lang(hi) h3,
@@ -66,8 +66,14 @@ h1, h2, h3 { font-family: var(--font-display); font-weight: 600; text-wrap: bala
 .num { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 :focus-visible { outline: 3px solid var(--color-saffron); outline-offset: 2px; border-radius: 8px; }
 
-.paper { background: var(--color-card); border: 1px solid var(--color-line); border-radius: 18px; box-shadow: 0 1px 0 #fff inset, 0 8px 24px -18px rgb(16 33 43 / 0.35); }
-.grain { background-image: radial-gradient(circle at 1px 1px, rgb(16 33 43 / 0.045) 1px, transparent 0); background-size: 18px 18px; }
+.paper { background: var(--color-card); border: 1px solid var(--color-line); border-radius: 18px; box-shadow: 0 1px 2px rgb(16 32 38 / 0.04), 0 8px 24px -20px rgb(16 32 38 / 0.3); }
+.grain { background: var(--color-canvas); }
+/* tour targets stay clear of the sticky header when scrolled into view */
+[data-saathi] { scroll-margin-top: 128px; }
+@media (max-width: 639px) { [data-saathi] { scroll-margin-top: 112px; } }
+/* fallback mascot gently bobs */
+@keyframes sobo-bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-2px); } }
+.sobo-svg .sobo-bob { animation: sobo-bob 2.4s ease-in-out infinite; transform-origin: center; }
 
 /* pulsing map markers */
 .ps-marker { position: relative; width: 18px; height: 18px; }
@@ -77,7 +83,7 @@ h1, h2, h3 { font-family: var(--font-display); font-weight: 600; text-wrap: bala
 .ps-hub { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 9px; background: var(--color-teal); color: #fff; border: 2px solid #fff; box-shadow: 0 2px 6px rgb(0 0 0 / 0.35); font-size: 15px; }
 .ps-postman { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 999px; background: var(--color-saffron); color: #fff; border: 3px solid #fff; box-shadow: 0 4px 12px rgb(0 0 0 / 0.4); font-size: 18px; }
 @keyframes ps-pulse { from { transform: scale(0.6); opacity: 0.5; } to { transform: scale(1.8); opacity: 0; } }
-.leaflet-container { font-family: var(--font-sans); background: #EFE9DF; }
+.leaflet-container { font-family: var(--font-sans); background: #E9EDEB; }
 .leaflet-popup-content-wrapper { border-radius: 14px; }
 
 /* waveform */

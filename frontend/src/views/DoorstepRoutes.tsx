@@ -9,9 +9,10 @@ import { useApp } from '../state';
 import { BandPill, Button, Card, Modal, Segmented, StatusChip, Toggle, cx, inputCls } from '../components/ui';
 import { whatsappUrl } from '../utils/text';
 import { translatorFor } from '../components/CaseDrawer';
+import { saathiEvent } from '../components/guide/GuideProvider';
 
 type Mode = 'map' | 'list' | 'split';
-const BAND_HEX = { critical: '#B91C1C', high: '#C2410C', routine: '#15803D' } as const;
+const BAND_HEX = { critical: '#B42318', high: '#B54708', routine: '#15803D' } as const;
 const MISSED = ['dry_finger', 'face_mismatch', 'not_home', 'low_light'] as const;
 
 const kmBetween = (a: LatLon, b: LatLon) => {
@@ -94,8 +95,10 @@ function VerifyDialog({ stop, onClose }: { stop: Stop | null; onClose: () => voi
       return onClose();
     }
     const r = await run(() => api(`/api/cases/${stop.caseId}`, { method: 'PATCH', json: { action: 'verify', safetyCode: code } }), t('rt.matched', { name: stop.name }));
-    if (r) onClose();
-    else setCode('');
+    if (r) {
+      saathiEvent({ kind: 'celebrate', name: stop.name });
+      onClose();
+    } else setCode('');
   };
   const markMissed = async (reason: (typeof MISSED)[number]) => {
     const r = await run(() => api<{ plan: 'next_day' | 'iris_face' }>(`/api/cases/${stop.caseId}`, { method: 'PATCH', json: { action: 'missed', reason } }));
@@ -245,13 +248,13 @@ export default function DoorstepRoutes() {
 
   const map = batch && (
     <div className="relative h-[460px] overflow-hidden rounded-2xl border border-line lg:h-[560px]">
-      <MapContainer center={batch.hub} zoom={13} scrollWheelZoom className="h-full w-full">
+      <MapContainer center={batch.hub} zoom={13} scrollWheelZoom className="isolate h-full w-full">
         <TileLayer
           attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
           url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
         />
         <FitTo points={path} />
-        <Polyline positions={path} pathOptions={{ color: '#0F5E59', weight: 4, opacity: 0.85, dashArray: '8 8' }} />
+        <Polyline positions={path} pathOptions={{ color: '#0D5C55', weight: 4, opacity: 0.85, dashArray: '8 8' }} />
         <Marker position={batch.hub} icon={hubIcon}>
           <Popup>{t('rt.hub')}</Popup>
         </Marker>
@@ -282,9 +285,11 @@ export default function DoorstepRoutes() {
           </div>
           <div className="num text-muted">{t('rt.duration', { min: batch.durationMin, end: batch.endsAt })}</div>
         </div>
-        <Button size="sm" variant="saffron" className="pointer-events-auto shadow-md" onClick={sim.start} disabled={sim.progress !== null && sim.progress < 1}>
-          <PlayCircle size={16} /> <span className="hidden sm:inline">{t('rt.simulate')}</span>
-        </Button>
+        <span data-saathi="dispatch" className="pointer-events-auto rounded-xl">
+          <Button size="sm" variant="saffron" className="shadow-md" onClick={sim.start} disabled={sim.progress !== null && sim.progress < 1}>
+            <PlayCircle size={16} /> <span className="hidden sm:inline">{t('rt.simulate')}</span>
+          </Button>
+        </span>
       </div>
       <AnimatePresence>
         {sim.progress !== null && (

@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { CloudSun, PhoneCall, RefreshCw, RotateCcw, Search, Snowflake, Sun, TriangleAlert } from 'lucide-react';
+import { CloudSun, PhoneCall, Radio, RefreshCw, RotateCcw, Search, Snowflake, Sun, TriangleAlert } from 'lucide-react';
 import { api } from '../api';
-import { useI18n } from '../i18n';
+import { useI18n, type TKey } from '../i18n';
 import { useApp } from '../state';
 import { simulatedScore } from '../utils/risk';
 import { partLabel } from '../utils/text';
@@ -12,13 +12,20 @@ import { BandPill, Button, Card, ChannelText, Segmented, StatusChip, cx, inputCl
 
 type Tab = 'all' | 'critical' | 'triage' | 'doorstep' | 'verified';
 
+const PRESETS: { v: number | null; label: TKey; icon: typeof Sun; cls: string }[] = [
+  { v: null, label: 'q.whatif.liveShort', icon: Radio, cls: 'text-ok' },
+  { v: 2, label: 'q.whatif.cold', icon: Snowflake, cls: 'text-weather' },
+  { v: 22, label: 'q.whatif.normal', icon: CloudSun, cls: 'text-ok' },
+  { v: 44, label: 'q.whatif.heat', icon: Sun, cls: 'text-high' },
+];
+
 function WhatIf() {
   const { whatIf, setWhatIf } = useApp();
   const { t } = useI18n();
   const v = whatIf ?? 22;
   const tone = v < 10 ? 'text-weather' : v > 38 ? 'text-high' : 'text-ok';
   return (
-    <Card className={cx('p-4 transition', whatIf !== null && 'ring-2 ring-saffron/50')}>
+    <Card data-saathi="whatif" className={cx('p-4 transition', whatIf !== null && 'ring-2 ring-saffron/50')}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <CloudSun size={19} className="text-saffron" />
@@ -31,6 +38,22 @@ function WhatIf() {
           </Button>
         )}
       </div>
+      <div className="mt-3 flex flex-wrap gap-1.5" role="group" aria-label={t('q.whatif')}>
+        {PRESETS.map((p) => {
+          const on = whatIf === p.v;
+          return (
+            <button
+              key={String(p.v)}
+              onClick={() => setWhatIf(p.v)}
+              aria-pressed={on}
+              className={cx('inline-flex items-center gap-1 rounded-full border px-3 py-1 text-[0.78rem] font-semibold transition', on ? 'border-ink bg-ink text-white' : 'border-line bg-card text-ink hover:border-line-strong')}
+            >
+              <p.icon size={13} className={on ? '' : p.cls} />
+              {p.v === null ? t('q.whatif.liveShort') : <><span className="num">{p.v}°C</span> {t(p.label)}</>}
+            </button>
+          );
+        })}
+      </div>
       <input
         type="range"
         min={2}
@@ -39,7 +62,7 @@ function WhatIf() {
         onChange={(e) => setWhatIf(Number(e.target.value))}
         aria-label={t('q.whatif')}
         className="mt-3 h-2 w-full cursor-pointer appearance-none rounded-full accent-saffron"
-        style={{ background: 'linear-gradient(90deg,#1D4ED8 0%,#93C5FD 18%,#15803D 45%,#15803D 80%,#F59E0B 88%,#C2410C 100%)' }}
+        style={{ background: 'linear-gradient(90deg,#1D4ED8 0%,#93C5FD 18%,#15803D 45%,#15803D 80%,#F59E0B 88%,#B54708 100%)' }}
       />
       <div className="mt-1 flex justify-between text-[0.72rem] font-semibold">
         <span className="flex items-center gap-1 text-weather"><Snowflake size={12} /> 2°C · {t('q.whatif.cold')}</span>

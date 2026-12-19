@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { ArrowLeft, ArrowRight, CheckCircle2, HeartHandshake, MessageCircle, RotateCcw, Sparkles } from 'lucide-react';
-import { api, type Biometric, type Briefing, type Channel, type Mobility, type PhoneType, type Score } from '../api';
+import { api, isAiBriefing, type Biometric, type Briefing, type Channel, type Mobility, type PhoneType, type Score } from '../api';
 import { useI18n } from '../i18n';
 import { useApp } from '../state';
 import { DISTRICT_IDS, DISTRICT_PINS } from '../data/callers';
@@ -46,7 +46,7 @@ export function HomeVerify() {
 
   const check = async () => {
     setBusy(true);
-    const r = await run(() => api<{ recommendation: Rec; score: Score; briefing: Briefing }>('/api/homecheck', { method: 'POST', json: { ...f, pensionStopped: true, ai: health?.ai === 'bedrock', lang } }));
+    const r = await run(() => api<{ recommendation: Rec; score: Score; briefing: Briefing }>('/api/homecheck', { method: 'POST', json: { ...f, pensionStopped: true, ai: health?.ai !== undefined && health.ai !== 'template', lang } }));
     setBusy(false);
     if (r) setRes(r);
   };
@@ -68,7 +68,7 @@ export function HomeVerify() {
   const who = f.name.trim() || t('hv.yourParent');
   const ch = res?.recommendation.channel;
   const tpl = res && templateBriefing(t, tx, { name: who, age: f.age, category: f.widow ? 'family' : 'state', schemeRequiresNonRemarriage: f.widow, biometricStatus: f.biometricStatus, score: res.score });
-  const ai = res?.briefing.source === 'bedrock' ? res.briefing : null;
+  const ai = isAiBriefing(res?.briefing) ? res.briefing : null;
   const steps = ch ? [1, 2, 3, 4].map((n) => tx(`hv.${ch}.${n}`)) : [];
   const shareText = ch && tpl ? t('wa.home', { name: who, channel: tx(`channel.${ch}`), steps: steps.map((s, i) => `${i + 1}. ${s}`).join('\n'), checklist: (ai?.checklist ?? tpl.checklist).slice(0, 3).join('; ') }) : '';
 
@@ -82,7 +82,7 @@ export function HomeVerify() {
       <AnimatePresence mode="wait">
         {!res ? (
           <motion.div key={`q${step}`} initial={{ opacity: 0, x: 30 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -30 }}>
-            <Card className="space-y-5 p-5 sm:p-6">
+            <Card data-saathi="homeverify" className="space-y-5 p-5 sm:p-6">
               <div className="flex items-center gap-3">
                 <div className="flex flex-1 gap-1.5">
                   {[1, 2, 3, 4].map((n) => <div key={n} className={cx('h-1.5 flex-1 rounded-full', n <= step ? 'bg-teal' : 'bg-line')} />)}
@@ -126,7 +126,7 @@ export function HomeVerify() {
           </motion.div>
         ) : (
           <motion.div key="result" initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} className="space-y-4">
-            <Card className="overflow-hidden">
+            <Card data-saathi="homeverify" className="overflow-hidden">
               <div className="bg-teal p-5 text-white">
                 <div className="text-[0.85rem] opacity-90">{t('hv.result', { name: who })}</div>
                 <div className="font-display text-3xl font-semibold">{tx(`channel.${ch}`)}</div>
@@ -153,10 +153,10 @@ export function HomeVerify() {
                       {(ai?.checklist ?? tpl!.checklist).map((x) => <li key={x} className="flex gap-1.5"><CheckCircle2 size={14} className="mt-0.5 shrink-0 text-teal" />{x}</li>)}
                     </ul>
                   </div>
-                  <div className="rounded-xl border-l-4 border-saffron bg-saffron-soft/60 p-3">
+                  <div className="rounded-xl border border-saffron/30 bg-saffron-soft p-3">
                     <div className="mb-1 flex items-center justify-between gap-2 text-[0.74rem] font-bold uppercase tracking-wide text-saffron">
                       {ch === 'doorstep' ? t('hv.personal') : t('d.tips')}
-                      <span className="font-medium normal-case text-muted">{ai ? t('d.source.bedrock', { model: ai.model }) : t('d.source.template')}</span>
+                      <span className="font-medium normal-case text-muted">{ai ? t(`d.source.${ai.source}`, { model: ai.model }) : t('d.source.template')}</span>
                     </div>
                     {/* The arrival script is spoken by the postman, so it only fits a doorstep visit. */}
                     {ch === 'doorstep' ? (

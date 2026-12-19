@@ -63,16 +63,16 @@ export function TrustPassModal() {
       g.fillText(line, x, y);
       return y + lh;
     };
-    g.fillStyle = '#FBF8F3';
+    g.fillStyle = '#F6F7F6';
     g.fillRect(0, 0, W, H);
-    g.fillStyle = '#0F5E59';
+    g.fillStyle = '#0D5C55';
     g.fillRect(0, 0, W, 150);
     g.fillStyle = '#fff';
     g.font = font(700, 34);
     g.fillText('PramanSetu', 40, 64);
     g.font = font(600, 24);
     g.fillText(t('tp.title'), 40, 108);
-    g.fillStyle = '#10212B';
+    g.fillStyle = '#102026';
     g.font = font(700, 30);
     g.fillText(t('tp.for', { name: c.name }), 40, 210);
     g.font = font(500, 20);
@@ -81,13 +81,13 @@ export function TrustPassModal() {
     // code
     g.fillStyle = '#FDF3E3';
     g.fillRect(40, 280, W - 80, 170);
-    g.fillStyle = '#D97706';
+    g.fillStyle = '#C2641A';
     g.font = font(700, 22);
     g.fillText(t('tp.code'), 64, 322);
     g.font = '700 96px "JetBrains Mono", monospace';
     g.fillText(c.safetyCode!.split('').join(' '), 64, 420);
     // visitor
-    g.fillStyle = '#10212B';
+    g.fillStyle = '#102026';
     g.font = font(700, 22);
     g.fillText(t('tp.visitor'), 40, 500);
     g.font = font(600, 26);
@@ -99,14 +99,14 @@ export function TrustPassModal() {
     // warning
     g.fillStyle = '#FDECEC';
     g.fillRect(40, 640, W - 80, 190);
-    g.fillStyle = '#B91C1C';
+    g.fillStyle = '#B42318';
     g.font = font(700, 22);
     g.fillText(t('tp.warnTitle'), 64, 680);
     g.font = font(500, 20);
     wrap(t('tp.warn', { code: c.safetyCode! }), 64, 714, W - 128, 28);
     // qr + helpline
     if (qrRef.current) g.drawImage(qrRef.current, 40, 860, 160, 160);
-    g.fillStyle = '#10212B';
+    g.fillStyle = '#102026';
     g.font = font(600, 20);
     g.fillText(t('tp.scan'), 226, 900);
     g.fillText(`${t('tp.helpline')}: ${HELPLINE}`, 226, 940);

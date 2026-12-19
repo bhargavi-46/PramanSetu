@@ -1,13 +1,14 @@
 import { useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { ArrowRight, BadgeCheck, CloudRain, Download, Home, IndianRupee, PlayCircle, RefreshCw, Route, Snowflake, Sun, ThermometerSnowflake, Timer, TriangleAlert } from 'lucide-react';
+import { ArrowRight, BadgeCheck, CloudRain, Download, Home, IndianRupee, Plane, RefreshCw, Route, Snowflake, Sun, ThermometerSnowflake, Timer, TriangleAlert } from 'lucide-react';
 import { api, type Hazard } from '../api';
 import { useI18n } from '../i18n';
 import { useApp } from '../state';
 import { headline } from '../utils/risk';
 import { casesCsv, downloadFile } from '../utils/text';
 import { Button, Card, CountUp, SectionTitle, cx } from '../components/ui';
+import { useGuide } from '../components/guide/GuideProvider';
 
 const HAZ_ICON: Record<Hazard, typeof Sun> = { cold: Snowflake, heat: Sun, rain: CloudRain, calm: Sun };
 const HAZ_CLS: Record<Hazard, string> = { cold: 'text-weather bg-weather-soft', heat: 'text-high bg-high-soft', rain: 'text-weather bg-weather-soft', calm: 'text-ok bg-ok-soft' };
@@ -69,7 +70,8 @@ function Kpi({ icon: Icon, label, value, suffix, tone, digits }: { icon: typeof 
 }
 
 export function Overview() {
-  const { cases, districts, stats, role, run, go, setDemoStep, requestRole } = useApp();
+  const { cases, districts, stats, role, run, go, requestRole } = useApp();
+  const guide = useGuide();
   const { t, tx, num, lang, time } = useI18n();
 
   const avoided = cases.filter((c) => c.assignedChannel === 'doorstep' || c.assignedChannel === 'face').length;
@@ -113,7 +115,7 @@ export function Overview() {
     <div className="space-y-6 p-4 lg:p-6">
       {/* hero */}
       <section className="grid items-center gap-6 xl:grid-cols-[1.05fr_1fr]">
-        <div className="space-y-4">
+        <div className="space-y-4" data-saathi="hero">
           <div className="inline-flex items-center gap-2 rounded-full border border-saffron/30 bg-saffron-soft px-3 py-1 text-[0.76rem] font-bold text-saffron">
             <ThermometerSnowflake size={14} /> {t('ov.kicker')}
           </div>
@@ -122,15 +124,15 @@ export function Overview() {
           </motion.h1>
           <p className="max-w-xl text-[1rem] text-muted">{t('ov.lead')}</p>
           <div className="flex flex-wrap gap-2">
-            <Button size="lg" variant="saffron" onClick={() => setDemoStep(1)}>
-              <PlayCircle size={19} /> {t('ov.demo')}
+            <Button size="lg" variant="saffron" onClick={guide.startTour}>
+              <Plane size={19} /> {t('ov.demo')}
             </Button>
             <Button size="lg" variant="outline" onClick={() => go('queue')}>
               {t('ov.openQueue')} <ArrowRight size={17} />
             </Button>
           </div>
         </div>
-        <div>
+        <div data-saathi="slider">
           <BeforeAfter />
           <div className="mt-1.5 text-center text-[0.74rem] text-muted">{t('ov.drag')}</div>
         </div>
@@ -142,7 +144,7 @@ export function Overview() {
           aside={
             <div className="flex flex-wrap items-center gap-2">
               <span className={cx('inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[0.72rem] font-bold', live ? 'bg-ok-soft text-ok' : 'bg-ink/5 text-muted')}>
-                <span className={cx('h-2 w-2 rounded-full', live ? 'animate-pulse bg-ok' : 'bg-muted')} />
+                <span className={cx('h-2 w-2 rounded-full', live ? 'bg-ok' : 'bg-muted')} />
                 {live ? t('ov.pulse.live') : t('ov.pulse.seed')}
                 {newest && live > 0 && <span className="num font-medium">· {time(newest)}</span>}
               </span>
@@ -192,7 +194,7 @@ export function Overview() {
                 <XAxis type="number" hide />
                 <YAxis type="category" dataKey="name" width={112} tick={{ fontSize: 12, fill: '#4B5B63' }} axisLine={false} tickLine={false} />
                 <Tooltip cursor={{ fill: 'rgba(15,94,89,.06)' }} formatter={(v) => [num(Number(v)), '']} separator="" />
-                <Bar dataKey="v" fill="#0F5E59" radius={[0, 4, 4, 0]} barSize={22} label={{ position: 'right', fontSize: 12, fill: '#10212B' }} />
+                <Bar dataKey="v" fill="#0D5C55" radius={[0, 4, 4, 0]} barSize={22} label={{ position: 'right', fontSize: 12, fill: '#102026' }} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -222,7 +224,7 @@ export function Overview() {
                 />
                 <Bar dataKey="avg" radius={[4, 4, 0, 0]} barSize={24}>
                   {districtRisk.map((d) => (
-                    <Cell key={d.name} fill={d.avg >= 65 ? '#B91C1C' : d.avg >= 40 ? '#C2410C' : '#15803D'} />
+                    <Cell key={d.name} fill={d.avg >= 65 ? '#B42318' : d.avg >= 40 ? '#B54708' : '#15803D'} />
                   ))}
                 </Bar>
               </BarChart>

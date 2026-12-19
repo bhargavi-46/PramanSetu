@@ -130,7 +130,7 @@ export interface Batch {
 export type Briefing =
   | { source: 'template'; note?: string }
   | {
-      source: 'bedrock';
+      source: 'bedrock' | 'gemini';
       model: string;
       lang: Lang;
       urgencySummary: string;
@@ -146,12 +146,42 @@ export interface Health {
   region: string | null;
   store: 'dynamodb' | 'file' | 'memory';
   storeDurable: boolean;
-  ai: 'bedrock' | 'template';
+  ai: 'bedrock' | 'gemini' | 'template';
   model: string | null;
-  tts: 'polly' | 'browser';
+  aiCalls?: CallStats;
+  tts: 'sarvam' | 'polly' | 'browser';
   ttsLangs: string[];
+  ttsModel?: string | null;
+  ttsSpeaker?: string | null;
+  stt?: 'sarvam' | 'browser';
+  voiceCalls?: CallStats & { cacheHits: number };
   weather: { source: 'open-meteo' | 'seed'; live: number; total: number; updatedAt: string | null };
   time: string;
+}
+
+export interface CallStats {
+  ok: number;
+  failed: number;
+  lastError: string | null;
+  lastOkAt: string | null;
+}
+
+export const isAiBriefing = (b: Briefing | null | undefined): b is Exclude<Briefing, { source: 'template' }> => !!b && b.source !== 'template';
+
+/** A caller's own phone intake (keypad or spoken): the case, its queue rank, and the SMS code. */
+export interface PhoneIntake {
+  case: Case;
+  rank: number;
+  smsCode: string;
+}
+
+export interface VoiceFields {
+  livingAlone: boolean;
+  fingerprintFailed: boolean;
+  housebound: boolean;
+  pensionStopped: boolean;
+  widow: boolean;
+  districtId: string | null;
 }
 
 export interface IntakeFlags {
@@ -224,7 +254,11 @@ export async function api<T>(
       continue;
     }
     const body = await res.json().catch(() => ({}));
-    if (!res.ok) throw new ApiError(res.status, body.code ?? 'SERVER', body.error ?? res.statusText);
+    if (!res.ok) {
+      // the server's privacy guard refused something: let the guide warn the user
+      if (String(body.code).startsWith('PRIVACY')) window.dispatchEvent(new CustomEvent('saathi', { detail: { kind: 'privacy' } }));
+      throw new ApiError(res.status, body.code ?? 'SERVER', body.error ?? res.statusText);
+    }
     return body as T;
   }
 }

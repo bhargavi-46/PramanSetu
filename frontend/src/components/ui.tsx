@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ButtonHTMLAttributes, type HTMLAttributes, type ReactNode } from 'react';
 import { AnimatePresence, animate, motion } from 'framer-motion';
 import { CheckCircle2, Info, X, XCircle } from 'lucide-react';
 import type { Band, Channel, Status } from '../api';
@@ -40,8 +40,12 @@ export function Button({
   );
 }
 
-export function Card({ className, children }: { className?: string; children: ReactNode }) {
-  return <div className={cx('paper', className)}>{children}</div>;
+export function Card({ className, children, ...rest }: { className?: string; children: ReactNode } & HTMLAttributes<HTMLDivElement> & { 'data-saathi'?: string }) {
+  return (
+    <div {...rest} className={cx('paper', className)}>
+      {children}
+    </div>
+  );
 }
 
 export function SectionTitle({ children, aside }: { children: ReactNode; aside?: ReactNode }) {
@@ -56,14 +60,11 @@ export function SectionTitle({ children, aside }: { children: ReactNode; aside?:
 const BAND_DOT: Record<Band, string> = { critical: 'bg-crit', high: 'bg-high', routine: 'bg-ok' };
 const BAND_TEXT: Record<Band, string> = { critical: 'text-crit', high: 'text-high', routine: 'text-ok' };
 
-export function BandPill({ band, score, pulse }: { band: Band; score?: number; pulse?: boolean }) {
+export function BandPill({ band, score }: { band: Band; score?: number; pulse?: boolean }) {
   const { tx } = useI18n();
   return (
     <span className={cx('inline-flex items-center gap-1.5 font-semibold', BAND_TEXT[band])}>
-      <span className="relative inline-flex h-2.5 w-2.5">
-        {pulse && band === 'critical' && <span className="absolute inset-0 animate-ping rounded-full bg-crit/60" />}
-        <span className={cx('relative inline-flex h-2.5 w-2.5 rounded-full', BAND_DOT[band])} />
-      </span>
+      <span className={cx('inline-flex h-2.5 w-2.5 rounded-full', BAND_DOT[band])} aria-hidden />
       {tx(`band.${band}`)}
       {score !== undefined && <span className="num text-[0.85em]">· {score}</span>}
     </span>

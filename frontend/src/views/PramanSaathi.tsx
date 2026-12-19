@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { ArrowRight, MessageSquareText, Mic, Phone, PhoneOff, Send, Volume2, VolumeX } from 'lucide-react';
-import { api, type Case, type IntakeFlags } from '../api';
+import { ArrowRight, KeyRound, MessageSquareText, Mic, Phone, PhoneOff, Send, Square, Volume2, VolumeX } from 'lucide-react';
+import { api, type Case, type PhoneIntake, type VoiceFields } from '../api';
 import { LANGS, langName, useI18n, type Lang, type TKey } from '../i18n';
 import { useApp } from '../state';
 import { CALLERS, DISTRICT_IDS, DISTRICT_PINS, type Caller } from '../data/callers';
-import { beep, browserVoiceFor, listen, recognitionSupported, speak, stopSpeaking, type VoiceMode } from '../utils/audio';
+import { beep, browserVoiceFor, listen, recognitionSupported, recordingSupported, recordSpeech, speak, stopSpeaking, type VoiceMode } from '../utils/audio';
+import { privacyHit } from '../utils/privacy';
+import { saathiEvent } from '../components/guide/GuideProvider';
 import { translatorFor } from '../components/CaseDrawer';
 import { Button, Card, Field, Toggle, cx, inputCls } from '../components/ui';
 
@@ -29,7 +31,7 @@ function Wave({ active, className }: { active: boolean; className?: string }) {
 
 export function PramanSaathi() {
   const { health, go, openCase, setHighlightId, refresh, errorText, notify } = useApp();
-  const { t, tx } = useI18n();
+  const { t, tx, lang } = useI18n();
   const [callerId, setCallerId] = useState(CALLERS[0].id);
   const [custom, setCustom] = useState<Caller>({ ...CALLERS[0], id: 'custom', name: '', age: 82, says: '' });
   const caller = callerId === 'custom' ? custom : CALLERS.find((c) => c.id === callerId)!;
@@ -43,8 +45,11 @@ export function PramanSaathi() {
   const [muted, setMuted] = useState(false);
   const [voiceFirst, setVoiceFirst] = useState(false);
   const [typed, setTyped] = useState('');
-  const [flags, setFlags] = useState<IntakeFlags | null>(null);
-  const [result, setResult] = useState<{ c: Case; rank: number; sms: string } | null>(null);
+  const [flags, setFlags] = useState<VoiceFields | null>(null);
+  const [heard, setHeard] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<{ c: Case; rank: number; sms: string; code: string } | null>(null);
+  const stopRec = useRef<(() => void) | null>(null);
   const answers = useRef<Answers>({ option: 1, livingAlone: false, fingerprintFailed: false, housebound: false, pensionStopped: true, voice: false });
   const callId = useRef(0);
   const transcriptRef = useRef<HTMLDivElement>(null);
@@ -110,7 +115,7 @@ export function PramanSaathi() {
   const submit = async () => {
     const a = answers.current;
     try {
-      const r = await api<{ case: Case; rank: number }>('/api/ivr', {
+      const r = await api<PhoneIntake>('/api/ivr', {
         method: 'POST',
         json: {
           option: a.option,
@@ -128,14 +133,18 @@ export function PramanSaathi() {
           pensionStopped: a.pensionStopped,
         },
       });
-      setStep('done');
-      setResult({ c: r.case, rank: r.rank, sms: ivr.t('ivr.sms', { name: caller.name, id: r.case.id }) });
-      await say(ivr.t('ivr.done', { name: caller.name, id: r.case.id }));
-      refresh().catch(() => {});
+      finish(r);
     } catch (e) {
       notify(errorText(e), 'error');
       hangup();
     }
+  };
+
+  const finish = async (r: PhoneIntake) => {
+    setStep('done');
+    setResult({ c: r.case, rank: r.rank, code: r.smsCode, sms: ivr.t('ivr.sms', { name: r.case.name, id: r.case.id, code: r.smsCode }) });
+    refresh().catch(() => {});
+    await say(ivr.t('ivr.done', { name: r.case.name, id: r.case.id }));
   };
 
   const statusLookup = async () => {
@@ -198,29 +207,99 @@ export function PramanSaathi() {
     return () => window.removeEventListener('keydown', h);
   }, []);
 
+  // One spoken sentence -> urgency fields -> a new case with its safety code.
   const understand = async (text: string) => {
-    if (!text.trim()) return;
-    setLines((l) => [...l, { who: 'caller', text }]);
+    const said = text.trim();
+    if (!said) return;
+    if (privacyHit(said)) {
+      saathiEvent({ kind: 'privacy' });
+      return notify(t('err.PRIVACY_AADHAAR'), 'error');
+    }
+    callId.current++;
+    stopSpeaking();
+    setLines((l) => [...l, { who: 'caller', text: said }]);
+    setBusy(true);
     try {
-      const r = await api<{ source: string; flags: IntakeFlags }>('/api/intake/parse', { method: 'POST', json: { text, lang: caller.lang } });
-      const f = r.flags;
-      setFlags(f);
-      Object.assign(answers.current, { voice: true, livingAlone: f.livingAlone, fingerprintFailed: f.fingerprintFailed, housebound: f.housebound, pensionStopped: true });
-      enter('consent');
+      const r = await api<PhoneIntake & { fields: VoiceFields; source: string }>('/api/voice-parse', {
+        method: 'POST',
+        json: {
+          text: said,
+          lang: caller.lang,
+          name: caller.name.trim(),
+          age: caller.age,
+          district: caller.district,
+          wardPin: caller.wardPin,
+          callbackPhone: caller.callbackPhone,
+          widow: caller.widow,
+        },
+      });
+      setFlags(r.fields);
+      await finish(r);
     } catch (e) {
       notify(errorText(e), 'error');
+    } finally {
+      setBusy(false);
     }
   };
 
+  // Server speech to text (Sarvam) when available, else the browser's recogniser, else typing.
+  const capture = async (): Promise<string | null> => {
+    if (health?.stt === 'sarvam' && recordingSupported()) {
+      const rec = recordSpeech(12000);
+      stopRec.current = rec.stop;
+      const audio = await rec.promise;
+      stopRec.current = null;
+      setListening(false);
+      setBusy(true);
+      try {
+        const r = await api<{ ok: boolean; transcript?: string }>('/api/stt', { method: 'POST', json: { ...audio, lang: caller.lang } });
+        if (r.ok && r.transcript) return r.transcript;
+      } finally {
+        setBusy(false);
+      }
+    }
+    if (recognitionSupported()) {
+      const rec = listen(caller.lang);
+      stopRec.current = rec.stop;
+      return rec.promise.finally(() => (stopRec.current = null));
+    }
+    return null;
+  };
+
+  const typeBox = useRef<HTMLInputElement>(null);
+  const offerTyping = () => {
+    notify(t('s.noRecognition'), 'info');
+    setTimeout(() => {
+      typeBox.current?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      typeBox.current?.focus({ preventScroll: true });
+    }, 120);
+  };
+
   const speakNow = async () => {
-    if (!recognitionSupported()) return notify(t('s.noRecognition'), 'info');
+    if (listening) return stopRec.current?.();
+    if (callerId === 'custom' && custom.name.trim().length < 2) return notify(t('err.VALIDATION'), 'error');
+    if (!recognitionSupported() && !(health?.stt === 'sarvam' && recordingSupported())) {
+      setStep('voice');
+      return offerTyping();
+    }
+    callId.current++;
     stopSpeaking();
+    setSpeaking(false);
+    if (step === 'idle' || step === 'done') {
+      setLines([]);
+      setResult(null);
+      setFlags(null);
+    }
+    setStep('voice');
+    setHeard('');
     setListening(true);
     try {
-      const heard = await listen(caller.lang).promise;
-      await understand(heard);
+      const said = await capture();
+      if (!said) return offerTyping();
+      setHeard(said);
+      await understand(said);
     } catch {
-      notify(t('s.noRecognition'), 'info');
+      offerTyping();
     } finally {
       setListening(false);
     }
@@ -228,7 +307,10 @@ export function PramanSaathi() {
 
   const noVoice = !muted && !(health?.ttsLangs ?? []).includes(caller.lang) && !browserVoiceFor(caller.lang);
   const flagText = flags
-    ? (Object.entries(flags) as [keyof IntakeFlags, unknown][]).filter(([k, v]) => k !== 'age' && v).map(([k]) => tx(`flag.${k}`)).join(', ') || t('flag.none')
+    ? [
+        ...(['pensionStopped', 'fingerprintFailed', 'housebound', 'livingAlone', 'widow'] as const).filter((k) => flags[k]).map((k) => tx(`flag.${k}`)),
+        ...(flags.districtId ? [tx(`district.${flags.districtId}`)] : []),
+      ].join(' · ') || t('flag.none')
     : '';
   const inCall = step !== 'idle' && step !== 'done';
 
@@ -241,7 +323,7 @@ export function PramanSaathi() {
 
       <div className="grid gap-4 xl:grid-cols-[22rem_1fr]">
         {/* phone */}
-        <div className="mx-auto w-full max-w-[22rem]">
+        <div className="mx-auto w-full max-w-[22rem]" data-saathi="phone">
           <div className="rounded-[2.2rem] border-[10px] border-[#1E2A32] bg-[#24323C] p-4 text-white shadow-2xl">
             <div className="rounded-2xl bg-[#B9D3B0] p-3 font-mono text-[#1E2A32]">
               <div className="flex items-center justify-between text-[0.7rem]">
@@ -301,6 +383,24 @@ export function PramanSaathi() {
                 </Field>
               </div>
             )}
+            {/* voice-first: elders who find keypad menus hard just say what happened */}
+            <div className="flex flex-col gap-2 rounded-2xl border border-teal/25 bg-teal-soft p-3 sm:flex-row sm:items-center">
+              <motion.button
+                whileTap={{ scale: 0.97 }}
+                onClick={speakNow}
+                disabled={busy}
+                aria-pressed={listening}
+                className={cx('inline-flex min-h-12 items-center justify-center gap-2.5 rounded-2xl px-4 py-2.5 text-left font-semibold text-white shadow-md transition disabled:opacity-60', listening ? 'bg-crit' : 'bg-teal hover:bg-teal-deep')}
+              >
+                {listening ? <Square size={18} /> : <Mic size={20} />}
+                <span className="leading-tight">
+                  <span className="block text-[0.98rem]">{listening ? t('s.listeningStop') : t('s.speakNaturally')}</span>
+                  {!listening && caller.lang !== lang && <span className="block text-[0.82rem] font-medium opacity-90" lang={caller.lang}>{ivr.t('s.speakNaturally')}</span>}
+                </span>
+                {listening && <Wave active className="text-white" />}
+              </motion.button>
+              <p className="text-[0.8rem] text-teal-deep">{busy ? t('s.understanding') : t('s.speakHint')}</p>
+            </div>
             <div className="flex flex-wrap items-center gap-4 border-t border-line pt-3">
               <Toggle checked={voiceFirst} onChange={setVoiceFirst} label={<span className="inline-flex items-center gap-1"><Mic size={15} /> {t('s.voiceFirst')}</span>} />
               <Toggle checked={!muted} onChange={(v) => setMuted(!v)} label={<span className="inline-flex items-center gap-1">{muted ? <VolumeX size={15} /> : <Volume2 size={15} />} {t('s.mute')}</span>} />
@@ -325,13 +425,14 @@ export function PramanSaathi() {
             {step === 'voice' && (
               <div className="mt-3 space-y-2 rounded-xl border border-line bg-canvas p-3">
                 <div className="text-[0.8rem] text-muted">{t('s.voiceHint', { example: caller.says || t('s.example') })}</div>
+                {heard && <div className="text-[0.84rem]"><span className="font-semibold">{t('s.heard')}</span> <span lang={caller.lang}>“{heard}”</span></div>}
                 <div className="flex flex-wrap gap-2">
-                  <Button size="sm" onClick={speakNow} disabled={listening}><Mic size={15} /> {listening ? t('s.listening') : t('s.speak')}</Button>
-                  {caller.says && <Button size="sm" variant="outline" onClick={() => understand(caller.says)}>“{caller.says.slice(0, 28)}…”</Button>}
+                  <Button size="sm" onClick={speakNow} disabled={busy}>{listening ? <Square size={14} /> : <Mic size={15} />} {listening ? t('s.listeningStop') : t('s.speak')}</Button>
+                  {caller.says && <Button size="sm" variant="outline" disabled={busy || listening} onClick={() => understand(caller.says)}><span lang={caller.lang}>“{caller.says.slice(0, 28)}…”</span></Button>}
                 </div>
                 <div className="flex gap-2">
-                  <input className={`${inputCls} !py-1.5`} placeholder={t('s.typeInstead')} value={typed} onChange={(e) => setTyped(e.target.value)} />
-                  <Button size="sm" variant="outline" onClick={() => { understand(typed); setTyped(''); }} aria-label={t('s.send')}><Send size={15} /></Button>
+                  <input ref={typeBox} className={`${inputCls} !py-1.5`} placeholder={t('s.typeInstead')} value={typed} onChange={(e) => setTyped(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && typed.trim()) { understand(typed); setTyped(''); } }} />
+                  <Button size="sm" variant="outline" disabled={busy || !typed.trim()} onClick={() => { understand(typed); setTyped(''); }} aria-label={t('s.send')}><Send size={15} /></Button>
                 </div>
               </div>
             )}
@@ -345,6 +446,11 @@ export function PramanSaathi() {
                 <Card className="p-4">
                   <div className="mb-2 flex items-center gap-1.5 text-[0.76rem] font-bold uppercase tracking-wide text-muted"><MessageSquareText size={15} /> {t('s.sms')}</div>
                   <div className="rounded-2xl rounded-tl-sm bg-[#E9F7EF] p-3 text-[0.88rem]" lang={caller.lang}>{result.sms}</div>
+                  <div className="mt-3 flex items-center gap-3 rounded-xl border border-teal/30 bg-teal-soft px-3 py-2">
+                    <KeyRound size={18} className="text-teal" />
+                    <div className="text-[0.78rem] font-semibold text-teal-deep">{t('s.safetyCode')}</div>
+                    <div className="num ml-auto text-2xl font-bold tracking-[0.3em] text-teal">{result.code}</div>
+                  </div>
                 </Card>
                 <Card className="relative overflow-hidden p-4">
                   <motion.div initial={{ x: -60, opacity: 0 }} animate={{ x: 0, opacity: 1 }} transition={{ delay: 0.3, type: 'spring' }} className="space-y-2">

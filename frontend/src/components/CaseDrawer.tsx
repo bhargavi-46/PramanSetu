@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { AlertTriangle, Bot, CheckCircle2, FileText, MessageCircle, ShieldCheck, Sparkles, Ticket } from 'lucide-react';
-import { api, type Briefing, type Case, type Channel } from '../api';
+import { api, isAiBriefing, type Briefing, type Case, type Channel } from '../api';
 import { langName, translate, useI18n, type Lang, type TKey } from '../i18n';
 import { useApp } from '../state';
 import { simulatedScore } from '../utils/risk';
@@ -63,7 +63,7 @@ function BriefingView({ c }: { c: Case }) {
     setBusy(false);
   };
 
-  const fromAi = ai?.source === 'bedrock' ? ai : null;
+  const fromAi = isAiBriefing(ai) ? ai : null;
   const shown = fromAi && !english
     ? { summary: fromAi.urgencySummary, checklist: fromAi.checklist, tips: fromAi.tips, script: fromAi.script }
     : fromAi && english
@@ -75,7 +75,7 @@ function BriefingView({ c }: { c: Case }) {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className={cx('inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[0.74rem] font-semibold', fromAi ? 'bg-teal-soft text-teal' : 'bg-ink/5 text-muted')}>
           {fromAi ? <Sparkles size={13} /> : <FileText size={13} />}
-          {fromAi ? t('d.source.bedrock', { model: fromAi.model }) : t('d.source.template')}
+          {fromAi ? t(`d.source.${fromAi.source}`, { model: fromAi.model }) : t('d.source.template')}
         </span>
         <div className="flex items-center gap-3">
           {lang !== 'en' && <Toggle checked={english} onChange={setEnglish} label={<span className="text-[0.8rem]">{t('d.officerEnglish')}</span>} />}
@@ -106,7 +106,7 @@ function BriefingView({ c }: { c: Case }) {
           </ul>
         </div>
       </div>
-      <div className="rounded-xl border-l-4 border-saffron bg-saffron-soft/60 p-3" lang={showLang}>
+      <div className="rounded-xl border border-saffron/30 bg-saffron-soft p-3" lang={showLang}>
         <div className="mb-1 text-[0.74rem] font-bold uppercase tracking-wide text-saffron">{t('d.script')}</div>
         <p className="text-[0.88rem] italic">“{shown.script}”</p>
       </div>

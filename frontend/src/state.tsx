@@ -14,6 +14,10 @@ export interface PendingVisit {
 const PINS_KEY = 'pramansetu.pins';
 const PREFS_KEY = 'pramansetu.prefs';
 const OFFLINE_KEY = 'pramansetu.offlineQueue';
+// Last good server snapshot: the app opens instantly from it (and works while a free host
+// wakes up), then replaces it with live data.
+const SNAPSHOT_KEY = 'pramansetu.snapshot.v3';
+type Snapshot = { at: string; role: Role; cases: Case[]; districts: District[]; stats: Stats; batches: Batch[] };
 
 const load = <T,>(key: string, fallback: T, storage: Storage = localStorage): T => {
   try {
@@ -39,6 +43,8 @@ interface AppState {
   health: Health | null;
   latencyMs: number | null;
   boot: 'loading' | 'ready' | 'error';
+  /** time of the saved snapshot being shown while the server is unreachable, else null */
+  staleSince: string | null;
   wakeRetries: number;
   refresh: () => Promise<void>;
   checkHealth: () => Promise<void>;
@@ -62,8 +68,6 @@ interface AppState {
   whatIf: number | null;
   setWhatIf: (t: number | null) => void;
 
-  demoStep: number;
-  setDemoStep: (n: number) => void;
 
   offline: boolean;
   setOffline: (b: boolean) => void;
@@ -135,15 +139,21 @@ export function AppProvider({ children }: { children: ReactNode }) {
   );
 
   // ----- data -----
-  const [cases, setCases] = useState<Case[]>([]);
-  const [districts, setDistricts] = useState<District[]>([]);
-  const [stats, setStats] = useState<Stats | null>(null);
-  const [batches, setBatches] = useState<Batch[]>([]);
+  const snap = useRef<Snapshot | null>(load<Snapshot | null>(SNAPSHOT_KEY, null));
+  // Safety codes are role-dependent: only reuse a snapshot taken in the same role.
+  const usable = snap.current && snap.current.role === role ? snap.current : null;
+  const [cases, setCases] = useState<Case[]>(usable?.cases ?? []);
+  const [districts, setDistricts] = useState<District[]>(usable?.districts ?? []);
+  const [stats, setStats] = useState<Stats | null>(usable?.stats ?? null);
+  const [batches, setBatches] = useState<Batch[]>(usable?.batches ?? []);
+  const [staleSince, setStaleSince] = useState<string | null>(usable?.at ?? null);
   const [health, setHealth] = useState<Health | null>(null);
   const [latencyMs, setLatency] = useState<number | null>(null);
-  const [boot, setBoot] = useState<AppState['boot']>('loading');
+  const [boot, setBoot] = useState<AppState['boot']>(usable ? 'ready' : 'loading');
   const [wakeRetries, setWakeRetries] = useState(0);
   const bootedRef = useRef(false);
+  const roleRef = useRef(role);
+  roleRef.current = role;
 
   const refresh = useCallback(async () => {
     const retries = bootedRef.current ? 2 : 12;
@@ -158,9 +168,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setStats(q.stats);
       setBatches(b.batches);
       setBoot('ready');
+      setStaleSince(null);
       bootedRef.current = true;
+      try {
+        localStorage.setItem(SNAPSHOT_KEY, JSON.stringify({ at: new Date().toISOString(), role: roleRef.current, cases: q.cases, districts: q.districts, stats: q.stats, batches: b.batches } satisfies Snapshot));
+      } catch {
+        /* storage full or blocked: the app still works without the snapshot */
+      }
     } catch (e) {
-      if (!bootedRef.current) setBoot('error');
+      if (!bootedRef.current && !snap.current) setBoot('error');
       throw e;
     }
   }, []);
@@ -188,10 +204,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [checkHealth]);
   // Keep trying in the background if the first load failed (sleeping free host).
   useEffect(() => {
-    if (boot !== 'error') return;
+    if (boot !== 'error' && !staleSince) return;
     const h = setInterval(() => refresh().catch(() => {}), 10000);
     return () => clearInterval(h);
-  }, [boot, refresh]);
+  }, [boot, staleSince, refresh]);
 
   const run = useCallback(
     async <T,>(fn: () => Promise<T>, okText?: string) => {
@@ -228,9 +244,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     document.documentElement.dataset.contrast = prefs.contrast ? 'high' : 'normal';
   }, [prefs]);
 
-  // ----- simulation + demo -----
+  // ----- what-if weather simulation -----
   const [whatIf, setWhatIf] = useState<number | null>(null);
-  const [demoStep, setDemoStep] = useState(0);
 
   // ----- offline field mode -----
   const [offline, setOffline] = useState(false);
@@ -269,6 +284,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     health,
     latencyMs,
     boot,
+    staleSince,
     wakeRetries,
     refresh,
     checkHealth,
@@ -288,8 +304,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setContrast: (b) => setPrefs((p) => ({ ...p, contrast: b })),
     whatIf,
     setWhatIf,
-    demoStep,
-    setDemoStep,
     offline,
     setOffline,
     pendingVisits,
