@@ -31,9 +31,14 @@ http
 
 // On AWS an EventBridge schedule refreshes the weather; on other hosts the server does it
 // itself: shortly after start, then every 3 hours, so the scores use live district weather.
+// If every district fails, log the reason and try again in 10 minutes instead of waiting 3 hours.
 const refreshWeather = () =>
   refreshDistricts()
-    .then((r) => console.log(`weather refresh: ${r.filter((x) => x.ok).length}/${r.length} districts live`))
+    .then((r) => {
+      const ok = r.filter((x) => x.ok).length;
+      console.log(`weather refresh: ${ok}/${r.length} districts live${ok ? '' : ` (${r[0]?.error ?? 'unknown error'})`}`);
+      if (!ok) setTimeout(refreshWeather, 10 * 60_000).unref();
+    })
     .catch((e) => console.log('weather refresh failed:', e.message));
 if (process.env.WEATHER_AUTO !== 'off') {
   setTimeout(refreshWeather, 5000);

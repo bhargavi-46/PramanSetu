@@ -11,19 +11,50 @@ const pick = (arr, fn) => {
   return v.length ? fn(...v) : null;
 };
 
+// One request for all districts (Open-Meteo takes comma-separated coordinates), retried with a
+// growing wait: shared cloud hosts are sometimes slowed or rate-limited, and 7 parallel calls
+// from one IP made that worse.
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function fetchAll(districts, attempts = 3) {
+  const url =
+    `https://api.open-meteo.com/v1/forecast?latitude=${districts.map((d) => d.lat).join(',')}` +
+    `&longitude=${districts.map((d) => d.lon).join(',')}` +
+    `&daily=temperature_2m_min,temperature_2m_max,precipitation_sum&timezone=Asia%2FKolkata&forecast_days=2`;
+  let last;
+  for (let i = 0; i < attempts; i++) {
+    try {
+      const r = await fetch(url, { signal: AbortSignal.timeout(15000), headers: { 'user-agent': 'PramanSetu/1.0 (weather refresh)' } });
+      if (!r.ok) throw new Error(`HTTP ${r.status} ${(await r.text().catch(() => '')).slice(0, 120)}`);
+      const j = await r.json();
+      const list = Array.isArray(j) ? j : [j];
+      if (list.length !== districts.length) throw new Error(`expected ${districts.length} locations, got ${list.length}`);
+      return list;
+    } catch (e) {
+      last = e;
+      if (i < attempts - 1) await sleep(2000 * 3 ** i);
+    }
+  }
+  throw last;
+}
+
 export async function refreshDistricts() {
   await store.ensureSeeded();
   const districts = await store.listDistricts();
-  return Promise.all(
-    districts.map(async (d) => {
-      const started = Date.now();
+  const started = Date.now();
+  let list;
+  try {
+    list = await fetchAll(districts);
+  } catch (e) {
+    const error = String(e?.cause?.code ?? e?.message ?? e);
+    return districts.map((d) => ({ id: d.id, ok: false, error, minTempC: d.minTempC, maxTempC: d.maxTempC, rainMm: d.rainMm }));
+  }
+  // One write at a time: the file store rewrites a single JSON file.
+  const results = [];
+  for (const [i, d] of districts.entries()) {
+    results.push(
+      await (async () => {
       try {
-        const url =
-          `https://api.open-meteo.com/v1/forecast?latitude=${d.lat}&longitude=${d.lon}` +
-          `&daily=temperature_2m_min,temperature_2m_max,precipitation_sum&timezone=Asia%2FKolkata&forecast_days=2`;
-        const r = await fetch(url, { signal: AbortSignal.timeout(8000) });
-        if (!r.ok) throw new Error(`HTTP ${r.status}`);
-        const j = await r.json();
+        const j = list[i];
         const min = pick(j?.daily?.temperature_2m_min, Math.min);
         const max = pick(j?.daily?.temperature_2m_max, Math.max);
         const rain = pick(j?.daily?.precipitation_sum, Math.max) ?? 0;
@@ -42,8 +73,10 @@ export async function refreshDistricts() {
       } catch (e) {
         return { id: d.id, ok: false, error: String(e.message ?? e), minTempC: d.minTempC, maxTempC: d.maxTempC, rainMm: d.rainMm };
       }
-    }),
-  );
+      })(),
+    );
+  }
+  return results;
 }
 
 export async function handler() {
