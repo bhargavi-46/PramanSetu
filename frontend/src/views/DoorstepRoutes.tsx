@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import L from 'leaflet';
 import { MapContainer, Marker, Polyline, Popup, TileLayer, useMap } from 'react-leaflet';
-import { BadgeCheck, CheckCircle2, CloudOff, Gauge, Hourglass, Info, KeyRound, ListChecks, Map as MapIcon, PlayCircle, RefreshCw, Columns2, Truck, UserCheck, Users, XCircle } from 'lucide-react';
+import { BadgeCheck, CheckCircle2, CloudOff, Gauge, HeartHandshake, Hourglass, Info, KeyRound, ListChecks, Map as MapIcon, PlayCircle, RefreshCw, Columns2, Truck, UserCheck, Users, XCircle } from 'lucide-react';
 import { api, type Batch, type LatLon, type Stop } from '../api';
 import { useI18n } from '../i18n';
 import { useApp } from '../state';
@@ -83,24 +83,44 @@ function VerifyDialog({ stop, onClose }: { stop: Stop | null; onClose: () => voi
   const { t, tx } = useI18n();
   const [code, setCode] = useState('');
   const [missed, setMissed] = useState(false);
+  // Winter wellness check: two quick questions while the postman is already at the door.
+  const [warm, setWarm] = useState<boolean | null>(null);
+  const [meds, setMeds] = useState<boolean | null>(null);
   useEffect(() => {
     setCode('');
     setMissed(false);
+    setWarm(null);
+    setMeds(null);
   }, [stop?.caseId]);
   if (!stop) return null;
 
+  const wellness = { warm, meds };
+  const needsHelp = warm === false || meds === false;
   const verify = async () => {
     if (offline) {
-      queueVisit({ caseId: stop.caseId, name: stop.name, safetyCode: code, at: new Date().toISOString() });
+      queueVisit({ caseId: stop.caseId, name: stop.name, safetyCode: code, at: new Date().toISOString(), wellness });
       notify(t('rt.savedOffline'), 'info');
       return onClose();
     }
-    const r = await run(() => api(`/api/cases/${stop.caseId}`, { method: 'PATCH', json: { action: 'verify', safetyCode: code } }), t('rt.matched', { name: stop.name }));
+    const r = await run(() => api(`/api/cases/${stop.caseId}`, { method: 'PATCH', json: { action: 'verify', safetyCode: code, wellness } }), t('rt.matched', { name: stop.name }));
     if (r) {
       saathiEvent({ kind: 'celebrate', name: stop.name });
+      if (needsHelp) notify(t('w.created', { name: stop.name }), 'info');
       onClose();
     } else setCode('');
   };
+  const yesNo = (label: string, v: boolean | null, set: (b: boolean) => void) => (
+    <div className="flex items-center justify-between gap-2">
+      <span className="text-[0.84rem]">{label}</span>
+      <div className="inline-flex shrink-0 rounded-xl border border-line bg-card p-0.5" role="radiogroup" aria-label={label}>
+        {[true, false].map((b) => (
+          <button key={String(b)} role="radio" aria-checked={v === b} onClick={() => set(b)} className={cx('rounded-lg px-3 py-1 text-[0.8rem] font-semibold', v === b ? (b ? 'bg-ok text-white' : 'bg-crit text-white') : 'text-muted')}>
+            {b ? t('common.yes') : t('common.no')}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
   const markMissed = async (reason: (typeof MISSED)[number]) => {
     const r = await run(() => api<{ plan: 'next_day' | 'iris_face' }>(`/api/cases/${stop.caseId}`, { method: 'PATCH', json: { action: 'missed', reason } }));
     if (r) {
@@ -126,6 +146,12 @@ function VerifyDialog({ stop, onClose }: { stop: Stop | null; onClose: () => voi
               <input autoFocus inputMode="numeric" maxLength={4} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} className={`${inputCls} num text-center text-3xl tracking-[0.6em]`} />
             </label>
             <p className="text-[0.78rem] text-muted">{t('rt.codeHint')}</p>
+            <div className="space-y-2 rounded-2xl border border-line bg-canvas p-3" data-saathi="wellness">
+              <div className="flex items-center gap-1.5 text-[0.84rem] font-semibold"><HeartHandshake size={16} className="text-saffron" /> {t('w.check')}</div>
+              {yesNo(t('w.q.warm'), warm, setWarm)}
+              {yesNo(t('w.q.meds'), meds, setMeds)}
+              {needsHelp && <div className="rounded-xl bg-saffron-soft px-3 py-1.5 text-[0.78rem] font-medium">{t('w.willRefer')}</div>}
+            </div>
             {offline && <div className="flex items-center gap-1.5 rounded-xl bg-weather-soft px-3 py-2 text-[0.82rem] text-weather"><CloudOff size={15} /> {t('rt.offlineOn')}</div>}
             <div className="flex flex-wrap gap-2">
               <Button variant="ok" className="flex-1" disabled={code.length !== 4} onClick={verify}>

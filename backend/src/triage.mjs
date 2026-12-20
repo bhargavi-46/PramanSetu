@@ -200,3 +200,9 @@ export async function parseIntake(text, lang = 'en') {
     return fallback;
   }
 }
+
+/** Any small JSON task for the configured model. Throws when no model is set or the reply is bad. */
+export async function aiJson(system, user, maxTokens = 500) {
+  if (!MODEL) throw new Error('no model configured');
+  return extractJson(await converse(system, user, maxTokens));
+}

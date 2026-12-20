@@ -21,10 +21,10 @@ const call = async (method, path, body, role = 'coordinator', query = {}, pin = 
   return { status: r.statusCode, body: JSON.parse(r.body) };
 };
 
-test('seed: 7 districts, 24 seniors, every senior on the map', () => {
+test('seed: 7 districts, 26 seniors, every senior on the map', () => {
   const cases = seedCases();
   assert.equal(DISTRICTS.length, 7);
-  assert.equal(cases.length, 24);
+  assert.equal(cases.length, 26);
   assert.ok(cases.every((c) => Array.isArray(c.location) && c.location.length === 2));
   assert.ok(cases.some((c) => c.lang === 'te') && cases.some((c) => c.lang === 'ta'));
   assert.ok(cases.filter((c) => c.assignedChannel === 'doorstep').every((c) => /^\d{4}$/.test(c.safetyCode)));
@@ -97,7 +97,7 @@ test('api: PIN sign-in, privacy guard, safety code, missed visit, audit trail', 
   assert.equal((await call('POST', '/api/auth/check', { role: 'agent', pin: '4826' })).status, 200);
 
   const q = await call('GET', '/api/cases');
-  assert.equal(q.body.cases.length, 24);
+  assert.equal(q.body.cases.length, 26);
   assert.equal(q.body.districts.length, 7);
   const id = q.body.cases[0].id;
 
@@ -114,7 +114,7 @@ test('api: PIN sign-in, privacy guard, safety code, missed visit, audit trail', 
     livingAlone: true, fingerprintFailed: true, pensionStopped: true, housebound: true, callbackPhone: '98XXXX7001',
   }, 'volunteer');
   assert.equal(ivr.status, 201);
-  assert.ok(ivr.body.rank <= 12, `rank ${ivr.body.rank}`);
+  assert.ok(ivr.body.rank <= 14, `rank ${ivr.body.rank}`);
   const newId = ivr.body.case.id;
   assert.equal(ivr.body.case.lang, 'te');
 
@@ -251,4 +251,51 @@ test('cancelling a visit voids the old safety code', async () => {
   assert.notEqual(r.body.case.safetyCode, c.safetyCode);
   const stats = (await call('GET', '/api/cases')).body.stats;
   assert.ok(stats.overdue >= 1, 'the seeded 57-hour request is past its deadline');
+});
+
+test('scam check: OTP and remote-app messages are scams, a plain credit SMS is not, nothing stored', async () => {
+  const before = (await call('GET', '/api/cases')).body.cases.length;
+  const otp = await call('POST', '/api/scamcheck', { text: 'Your pension will be blocked in 2 hours. Share OTP 482913 now' });
+  assert.equal(otp.body.verdict, 'scam');
+  assert.ok(otp.body.flags.includes('otp'));
+  const app = await call('POST', '/api/scamcheck', { text: 'Install AnyDesk to update your life certificate' });
+  assert.equal(app.body.verdict, 'scam');
+  const ok = await call('POST', '/api/scamcheck', { text: 'Your December pension has been credited to your account.' });
+  assert.equal(ok.body.verdict, 'no_flags');
+  assert.equal((await call('GET', '/api/cases')).body.cases.length, before);
+});
+
+test('family tracking link: works without login, shows no IDs, forged links fail, agents never get it', async () => {
+  const c = (await call('GET', '/api/cases')).body.cases.find((x) => x.assignedChannel === 'doorstep');
+  assert.ok(c.trackToken.startsWith(`${c.id}.`));
+  const r = await call('GET', `/api/track/${c.trackToken}`, null, 'volunteer');
+  assert.equal(r.status, 200);
+  const shown = JSON.stringify(r.body);
+  for (const secret of [c.safetyCode, c.callbackPhone, c.wardPin, c.name]) assert.ok(!shown.includes(secret), `leaks ${secret}`);
+  assert.equal(r.body.track.stages[0].key, 'requested');
+  assert.equal((await call('GET', `/api/track/${c.id}.AAAAAAAAAAAA`, null, 'volunteer')).status, 404);
+  const agent = (await call('GET', '/api/cases', null, 'agent')).body.cases;
+  assert.ok(agent.every((x) => !x.trackToken));
+});
+
+test('winter wellness: a "no" at the door opens a referral that a volunteer can resolve', async () => {
+  const [b] = (await call('GET', '/api/batches')).body.batches.filter((x) => !x.claimedBy);
+  await call('POST', `/api/batches/${b.id}/claim`, { agent: 'Test Postman' }, 'agent');
+  const s = b.stops[0];
+  const code = (await call('GET', '/api/cases')).body.cases.find((x) => x.id === s.caseId).safetyCode;
+  const v = await call('PATCH', `/api/cases/${s.caseId}`, { action: 'verify', safetyCode: code, wellness: { warm: false, meds: true } }, 'agent');
+  assert.equal(v.body.case.wellness.status, 'open');
+  const stats = (await call('GET', '/api/cases')).body.stats;
+  assert.ok(stats.wellnessOpen >= 1);
+  assert.equal((await call('PATCH', `/api/cases/${s.caseId}`, { action: 'wellnessResolve' }, 'agent')).status, 403);
+  const done = await call('PATCH', `/api/cases/${s.caseId}`, { action: 'wellnessResolve', note: 'Blanket delivered' }, 'volunteer');
+  assert.equal(done.body.case.wellness.status, 'resolved');
+  assert.ok(done.body.case.history.some((h) => h.event === 'wellness_resolved'));
+});
+
+test('metrics: first-attempt rate, fallback rate and hours to acceptance come from real events', async () => {
+  const s = (await call('GET', '/api/cases')).body.stats;
+  assert.equal(typeof s.firstAttemptRate, 'number');
+  assert.ok(s.fallbackOf >= s.fallbackSaved);
+  assert.ok(s.avgHoursToAccepted > 0);
 });

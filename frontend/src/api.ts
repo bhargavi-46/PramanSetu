@@ -72,6 +72,10 @@ export interface Case {
   certificate?: Certificate;
   acceptedAt?: string;
   review?: { delta: number; reason: ReviewReason; note: string; at: string };
+  /** read-only family tracking link token (never sent to agents) */
+  trackToken?: string;
+  /** winter wellness check at the door; "open" means a volunteer/ASHA referral is waiting */
+  wellness?: Wellness;
   history: AuditEntry[];
   score: Score;
   recommendation: { channel: Exclude<Channel, 'pending'>; reasons: string[] };
@@ -106,6 +110,50 @@ export interface Stats {
   rejected: number;
   overdue: number;
   avgResponseMin: number | null;
+  firstAttemptRate: number | null;
+  firstAttemptOf: number;
+  fallbackRate: number | null;
+  fallbackSaved: number;
+  fallbackOf: number;
+  avgHoursToAccepted: number | null;
+  missedVisits: number;
+  wellnessOpen: number;
+  wellnessResolved: number;
+}
+
+export interface Wellness {
+  warm: boolean | null;
+  meds: boolean | null;
+  status: 'ok' | 'open' | 'resolved';
+  at: string;
+  resolvedAt?: string;
+  resolvedNote?: string;
+}
+
+export type ScamFlag = 'otp' | 'remote_app' | 'upi_collect' | 'threat' | 'link' | 'kyc' | 'impersonation' | 'prize';
+export interface ScamResult {
+  verdict: 'scam' | 'suspicious' | 'no_flags';
+  flags: ScamFlag[];
+  /** the model's own two reasons, in the chosen language (null when only the rules ran) */
+  reasons: string[] | null;
+  source: 'rules' | 'bedrock' | 'gemini';
+  model?: string;
+  note?: string;
+}
+
+export type TrackStageKey = 'requested' | 'postman' | 'path' | 'matched' | 'submitted' | 'accepted';
+export interface TrackView {
+  firstName: string;
+  district: string;
+  lang: Lang;
+  channel: Channel;
+  slot: string | null;
+  window: string | null;
+  retry: boolean;
+  rejected: boolean;
+  stages: { key: TrackStageKey; at: string | null }[];
+  coldWave: { minTempC: number; source: 'seed' | 'open-meteo'; updatedAt: string | null } | null;
+  wellness: 'open' | 'resolved' | null;
 }
 
 export interface Stop {

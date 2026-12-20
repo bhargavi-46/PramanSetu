@@ -1,17 +1,60 @@
 import { useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { ArrowRight, BadgeCheck, CloudRain, Download, Gauge, Handshake, Hourglass, IndianRupee, Landmark, Phone, Plane, RefreshCw, Route, ScanFace, Search, ShieldCheck, Snowflake, Sun, ThermometerSnowflake, Timer, TriangleAlert, Truck } from 'lucide-react';
+import { ArrowRight, BadgeCheck, CloudRain, Download, Fingerprint, Gauge, Handshake, HeartHandshake, Hourglass, IndianRupee, Landmark, Phone, Plane, RefreshCw, Route, ScanFace, Search, ShieldCheck, Snowflake, Sun, ThermometerSnowflake, Timer, TriangleAlert, Truck } from 'lucide-react';
 import { api, type Hazard } from '../api';
 import { useI18n } from '../i18n';
 import { useApp } from '../state';
-import { ESCALATE_AFTER_H, headline } from '../utils/risk';
+import { DEMO_ROSTER, ESCALATE_AFTER_H, STOPS_PER_ROUND, headline } from '../utils/risk';
+import type { Case, Stats } from '../api';
 import { casesCsv, downloadFile } from '../utils/text';
 import { Button, Card, CountUp, SectionTitle, cx } from '../components/ui';
 import { useGuide } from '../components/guide/GuideProvider';
 
 const HAZ_ICON: Record<Hazard, typeof Sun> = { cold: Snowflake, heat: Sun, rain: CloudRain, calm: Sun };
 const HAZ_CLS: Record<Hazard, string> = { cold: 'text-weather bg-weather-soft', heat: 'text-high bg-high-soft', rain: 'text-weather bg-weather-soft', calm: 'text-ok bg-ok-soft' };
+
+/** Seniors waiting for a doorstep visit beyond the postman slots each district has today. */
+export function capacityGap(cases: Case[]) {
+  const waiting = cases.filter((c) => c.assignedChannel === 'doorstep' && (c.status === 'dispatched' || c.status === 'scheduled'));
+  const slots = Object.values(DEMO_ROSTER).reduce((a, b) => a + b, 0) * STOPS_PER_ROUND;
+  const gap = Object.entries(DEMO_ROSTER).reduce((s, [d, n]) => s + Math.max(0, waiting.filter((c) => c.district === d).length - n * STOPS_PER_ROUND), 0);
+  return { waiting: waiting.length, slots, gap };
+}
+
+/** Operational outcomes from recorded events, not assumptions. */
+function OutcomeMetrics() {
+  const { stats, cases } = useApp();
+  const { t } = useI18n();
+  if (!stats) return null;
+  const s: Stats = stats;
+  const cap = capacityGap(cases);
+  const dash = (v: number | null, unit = '') => (v === null || v === undefined ? '—' : `${v}${unit}`);
+  const tiles = [
+    { icon: BadgeCheck, tone: 'bg-ok-soft text-ok', v: dash(s.firstAttemptRate, '%'), label: t('m.first'), sub: t('m.firstSub', { n: s.firstAttemptOf, missed: s.missedVisits }) },
+    { icon: Fingerprint, tone: 'bg-weather-soft text-weather', v: dash(s.fallbackRate, '%'), label: t('m.fallback'), sub: t('m.fallbackSub', { a: s.fallbackSaved, b: s.fallbackOf }) },
+    { icon: Timer, tone: 'bg-teal-soft text-teal', v: s.avgHoursToAccepted === null ? '—' : t('cap.hours', { n: s.avgHoursToAccepted }), label: t('m.hours'), sub: t('m.hoursSub', { n: s.pensionsRestored }) },
+    { icon: Truck, tone: cap.gap ? 'bg-crit-soft text-crit' : 'bg-ok-soft text-ok', v: String(cap.gap), label: t('m.gap'), sub: t('m.gapSub', { w: cap.waiting, s: cap.slots }) },
+    { icon: HeartHandshake, tone: 'bg-saffron-soft text-saffron', v: `${s.wellnessOpen} / ${s.wellnessResolved}`, label: t('m.wellness'), sub: t('m.wellnessSub') },
+  ];
+  return (
+    <Card className="p-4" data-saathi="metrics">
+      <SectionTitle aside={<span className="rounded-full bg-ok-soft px-2 py-0.5 text-[0.64rem] font-bold uppercase tracking-wide text-ok">{t('m.measured')}</span>}>{t('m.title')}</SectionTitle>
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
+        {tiles.map((x) => (
+          <div key={x.label} className="rounded-2xl bg-canvas p-3">
+            <div className="flex items-center gap-2">
+              <span className={cx('grid h-8 w-8 shrink-0 place-items-center rounded-xl', x.tone)}><x.icon size={16} /></span>
+              <span className="num text-2xl font-semibold">{x.v}</span>
+            </div>
+            <div className="mt-1.5 text-[0.8rem] font-semibold leading-tight">{x.label}</div>
+            <div className="mt-0.5 text-[0.7rem] leading-snug text-muted">{x.sub}</div>
+          </div>
+        ))}
+      </div>
+    </Card>
+  );
+}
 
 // Per senior who no longer has to go to the bank (stated on screen in ov.saved.note).
 const QUEUE_HOURS = 2.5;
@@ -250,6 +293,8 @@ export function Overview() {
         </div>
       </Card>
 
+      <OutcomeMetrics />
+
       {/* analytics */}
       <section className="grid gap-4 xl:grid-cols-3">
         <Card className="p-4">
@@ -329,7 +374,7 @@ export function Overview() {
             ))}
           </div>
           <p className="mt-3 text-[0.72rem] text-muted">{t('ov.saved.note')}</p>
-          <Button size="sm" variant="outline" className="mt-3" onClick={() => (role === 'coordinator' ? downloadFile(`pramansetu-report-${lang}.csv`, casesCsv(cases, tx, lang), 'text/csv;charset=utf-8') : requestRole('coordinator'))}>
+          <Button size="sm" variant="outline" className="mt-3" onClick={() => (role === 'coordinator' ? downloadFile(`pramansetu-report-${lang}.csv`, casesCsv(cases, tx, lang, stats ? { ...stats, capacityGap: capacityGap(cases).gap } : undefined), 'text/csv;charset=utf-8') : requestRole('coordinator'))}>
             <Download size={15} /> {t('ov.export')}
           </Button>
         </Card>

@@ -5,6 +5,8 @@ import { scoreCase, recommendChannel, weatherRisk } from './scoring.mjs';
 import { aiBriefing, aiMode, aiModel, aiStats, parseIntake } from './triage.mjs';
 import { buildBatches } from './batches.mjs';
 import { refreshDistricts } from './coldwave.mjs';
+import { scamCheck } from './scam.mjs';
+import { createHmac, timingSafeEqual } from 'node:crypto';
 import { synthesize, transcribe, ttsMode, ttsLangs, ttsModel, ttsSpeaker, ttsGuideSpeaker, sttMode, voiceStats } from './tts.mjs';
 import { DEC1, DISTRICTS, DISTRICT_IDS, PINS as WARD_POINTS, pointFor, safetyCode } from './seed.mjs';
 
@@ -30,6 +32,7 @@ const CAN = {
   claimBatch: ['agent'],
   verify: ['agent'],
   missed: ['agent'],
+  wellness: ['volunteer', 'coordinator'],
   reset: ['coordinator'],
   refresh: ['coordinator'],
 };
@@ -89,11 +92,61 @@ async function enrichedCases() {
 
 // Safety codes belong to the senior (on their Trust Pass) and the coordinator who issued it.
 // The agent must get the code from the senior at the door, so agents never receive it.
+// Family members get a read-only tracking link. Agents never see it.
 const visible = (c, role) => {
-  if (role === 'coordinator') return c;
+  if (role === 'coordinator') return { ...c, trackToken: trackToken(c.id) };
   const { safetyCode: _hidden, ...rest } = c;
-  return rest;
+  return role === 'agent' ? rest : { ...rest, trackToken: trackToken(c.id) };
 };
+
+// ---------- family tracking link: <case id>.<signature>, no login, no stored secret per case ----------
+const TRACK_SECRET = process.env.TRACK_SECRET || 'pramansetu-demo-track-secret';
+const sign = (id) => createHmac('sha256', TRACK_SECRET).update(id).digest('base64url').slice(0, 12);
+export const trackToken = (id) => `${id}.${sign(id)}`;
+function caseIdFromToken(token) {
+  const [id, sig] = String(token).split('.');
+  if (!/^PS-\d+$/.test(id ?? '') || !sig) return null;
+  const a = Buffer.from(sig);
+  const b = Buffer.from(sign(id));
+  return a.length === b.length && timingSafeEqual(a, b) ? id : null;
+}
+
+const lastAt = (c, event) => c.history?.filter((h) => h.event === event).at(-1)?.at ?? null;
+
+/** What a family member may see: first name, district, milestones and times. No IDs, no phone, no code. */
+function familyView(c, district) {
+  const door = c.assignedChannel === 'doorstep';
+  const done = c.status === 'verified';
+  const stages = door
+    ? [
+        { key: 'requested', at: c.createdAt },
+        { key: 'postman', at: c.batchId ? lastAt(c, 'claimed') : done ? lastAt(c, 'claimed') ?? c.verifiedAt : null },
+        { key: 'matched', at: done ? lastAt(c, 'code_matched') ?? c.verifiedAt : null },
+        { key: 'submitted', at: done ? c.verifiedAt : null },
+        { key: 'accepted', at: c.certificate === 'accepted' ? c.acceptedAt : null },
+      ]
+    : [
+        { key: 'requested', at: c.createdAt },
+        { key: 'path', at: c.assignedChannel !== 'pending' ? c.assignedAt ?? null : null },
+        { key: 'submitted', at: done ? c.verifiedAt : null },
+        { key: 'accepted', at: c.certificate === 'accepted' ? c.acceptedAt : null },
+      ];
+  const cold = district && typeof district.minTempC === 'number' && district.minTempC < COLD_WAVE_C;
+  return {
+    firstName: c.name.split(' ')[0],
+    district: c.district,
+    lang: c.lang,
+    channel: c.assignedChannel,
+    slot: c.status === 'scheduled' ? c.slot ?? null : null,
+    window: door ? '11:30–14:30' : null,
+    retry: !!c.priorityRetry && !done,
+    rejected: c.certificate === 'rejected',
+    stages,
+    coldWave: cold ? { minTempC: district.minTempC, source: district.source, updatedAt: district.updatedAt ?? null } : null,
+    wellness: c.wellness?.status === 'open' ? 'open' : c.wellness?.status === 'resolved' ? 'resolved' : null,
+  };
+}
+export const COLD_WAVE_C = 6;
 
 function stats(cases) {
   const assignedTimes = cases.filter((c) => c.assignedAt).map((c) => Date.parse(c.assignedAt) - Date.parse(c.createdAt));
@@ -110,7 +163,31 @@ function stats(cases) {
     midday: cases.filter((c) => c.assignedChannel === 'midday').length,
     awaitingTriage: cases.filter((c) => c.assignedChannel === 'pending').length,
     pensionsRestored: cases.filter((c) => c.certificate === 'accepted').length,
+    ...outcomeMetrics(cases),
     avgResponseMin: assignedTimes.length ? Math.round(assignedTimes.reduce((a, b) => a + b, 0) / assignedTimes.length / 60000) : null,
+  };
+}
+
+// Operational metrics that measure service, not vanity: each one is a plain count or ratio.
+const pct = (a, b) => (b ? Math.round((a / b) * 100) : null);
+function outcomeMetrics(cases) {
+  const done = cases.filter((c) => c.status === 'verified');
+  const firstTry = done.filter((c) => !c.history?.some((h) => h.event === 'missed'));
+  // Fingerprint failed at least once (on intake or at the door), yet the certificate was made by face or iris.
+  const fpFailed = cases.filter((c) => c.biometricStatus === 'failed' || c.history?.some((h) => h.event === 'missed' && h.params?.reason === 'dry_finger'));
+  const fpSaved = fpFailed.filter((c) => c.status === 'verified');
+  const acc = cases.filter((c) => c.certificate === 'accepted' && c.acceptedAt);
+  const hours = acc.map((c) => (Date.parse(c.acceptedAt) - Date.parse(c.createdAt)) / 3600_000);
+  return {
+    firstAttemptRate: pct(firstTry.length, done.length),
+    firstAttemptOf: done.length,
+    fallbackRate: pct(fpSaved.length, fpFailed.length),
+    fallbackSaved: fpSaved.length,
+    fallbackOf: fpFailed.length,
+    avgHoursToAccepted: hours.length ? Math.round((hours.reduce((a, b) => a + b, 0) / hours.length) * 10) / 10 : null,
+    missedVisits: cases.reduce((n, c) => n + (c.history?.filter((h) => h.event === 'missed').length ?? 0), 0),
+    wellnessOpen: cases.filter((c) => c.wellness?.status === 'open').length,
+    wellnessResolved: cases.filter((c) => c.wellness?.status === 'resolved').length,
   };
 }
 
@@ -382,6 +459,14 @@ async function route(method, path, body, query, ctx) {
         c.certificate = 'pending';
         delete c.priorityRetry;
         log(c, ctx, 'verified', offline);
+        // Winter wellness check at the door: a "no" opens a referral for volunteers / ASHA / blanket drives.
+        if (body.wellness && typeof body.wellness === 'object') {
+          const warm = body.wellness.warm === false ? false : body.wellness.warm === true ? true : null;
+          const meds = body.wellness.meds === false ? false : body.wellness.meds === true ? true : null;
+          const open = warm === false || meds === false;
+          c.wellness = { warm, meds, status: open ? 'open' : 'ok', at: new Date().toISOString() };
+          if (open) log(c, ctx, 'wellness_referral', { needs: [warm === false && 'warm', meds === false && 'meds'].filter(Boolean).join('+') });
+        }
         break;
       }
       case 'missed': {
@@ -401,6 +486,14 @@ async function route(method, path, body, query, ctx) {
         extra = { plan };
         break;
       }
+      case 'wellnessResolve': {
+        need(ctx, 'wellness');
+        if (c.wellness?.status !== 'open') throw new HttpError(409, 'VALIDATION', 'No open wellness referral for this senior.');
+        guard(body.note);
+        c.wellness = { ...c.wellness, status: 'resolved', resolvedAt: new Date().toISOString(), resolvedNote: String(body.note ?? '').slice(0, 120) };
+        log(c, ctx, 'wellness_resolved');
+        break;
+      }
       default:
         throw new HttpError(400, 'VALIDATION', 'Unknown action');
     }
@@ -414,6 +507,22 @@ async function route(method, path, body, query, ctx) {
     if (!c) throw new HttpError(404, 'NOT_FOUND', 'Case not found');
     const briefing = await aiBriefing(c, c.recommendation, c.score, c.district, oneOf(body.lang, LANGS, ctx.lang));
     return json(200, { briefing });
+  }
+
+  // ----- family tracking link (read-only, no login) -----
+  if ((m = path.match(/^\/api\/track\/([A-Za-z0-9._-]{6,40})$/)) && method === 'GET') {
+    const id = caseIdFromToken(m[1]);
+    const c = id && (await store.getCase(id));
+    if (!c) throw new HttpError(404, 'NOT_FOUND', 'This tracking link is not valid.');
+    const d = (await store.listDistricts()).find((x) => x.id === c.district);
+    return json(200, { track: familyView(c, d), time: new Date().toISOString() });
+  }
+
+  // ----- scam SMS / call checker: nothing is stored -----
+  if (method === 'POST' && path === '/api/scamcheck') {
+    const text = String(body.text ?? '').trim();
+    if (text.length < 4) throw new HttpError(400, 'VALIDATION', 'Paste or say the message first.');
+    return json(200, await scamCheck(text, oneOf(body.lang, LANGS, ctx.lang)));
   }
 
   // ----- Praman Saathi: keypad or voice call intake -----

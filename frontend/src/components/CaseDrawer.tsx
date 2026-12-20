@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { AlertTriangle, BadgeCheck, Bot, CheckCircle2, ChevronDown, CircleX, FileText, Landmark, MessageCircle, ShieldCheck, Sparkles, Ticket, UserCog } from 'lucide-react';
+import { AlertTriangle, BadgeCheck, Bot, CheckCircle2, ChevronDown, CircleX, Copy, FileText, HeartHandshake, Landmark, Link2, MessageCircle, ShieldCheck, Sparkles, Ticket, UserCog } from 'lucide-react';
 import { api, isAiBriefing, type Briefing, type Case, type Channel, type ReviewReason } from '../api';
 import { langName, translate, useI18n, type Lang, type TKey } from '../i18n';
 import { useApp } from '../state';
 import { simulatedScore } from '../utils/risk';
-import { templateBriefing, whatsappUrl, type TemplateBriefing } from '../utils/text';
+import { copyText, templateBriefing, whatsappUrl, type TemplateBriefing } from '../utils/text';
 import { AuditTimeline, PrivacyHint, ScoreBreakdown, StageRail } from './bits';
 import { BandPill, Button, CloseButton, StatusChip, Toggle, cx, inputCls } from './ui';
 
@@ -242,6 +242,57 @@ function BriefingView({ c }: { c: Case }) {
   );
 }
 
+export const trackUrl = (token: string) => `${window.location.origin}${window.location.pathname}?track=${encodeURIComponent(token)}`;
+
+/** Read-only family link: milestones and cold-wave warnings, no login and no IDs. */
+function FamilyLink({ c }: { c: Case }) {
+  const { t } = useI18n();
+  const { notify } = useApp();
+  const url = trackUrl(c.trackToken!);
+  const msg = translate(c.lang, 'd.familyMsg', { name: c.name.split(' ')[0], url });
+  return (
+    <section className="paper space-y-2 p-4">
+      <h3 className="flex items-center gap-2 text-base"><Link2 size={17} className="text-teal" /> {t('d.family')}</h3>
+      <p className="text-[0.8rem] text-muted">{t('d.familyHint')}</p>
+      <div className="num truncate rounded-xl bg-canvas px-3 py-2 text-[0.78rem]">{url}</div>
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" variant="outline" onClick={async () => { await copyText(url); notify(t('d.familyCopied')); }}>
+          <Copy size={14} /> {t('d.familyCopy')}
+        </Button>
+        <a href={whatsappUrl(msg)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 rounded-xl border border-line-strong px-3 py-1.5 text-[0.8rem] font-semibold text-[#128C7E]">
+          <MessageCircle size={14} /> {t('d.familyShare')}
+        </a>
+        <a href={url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-[0.8rem] font-semibold text-teal hover:underline">
+          {t('d.familyOpen')}
+        </a>
+      </div>
+    </section>
+  );
+}
+
+/** A winter need found at the door (no warm clothes / no 7-day medicines). */
+function WellnessNote({ c, patch }: { c: Case; patch: Patch }) {
+  const { t, time } = useI18n();
+  const { role } = useApp();
+  const w = c.wellness!;
+  const open = w.status === 'open';
+  return (
+    <section className={cx('space-y-2 rounded-2xl border p-4', open ? 'border-saffron/40 bg-saffron-soft/60' : 'border-ok/30 bg-ok-soft/60')}>
+      <h3 className="flex items-center gap-2 text-base"><HeartHandshake size={17} className={open ? 'text-saffron' : 'text-ok'} /> {t('w.title')}</h3>
+      <div className="flex flex-wrap gap-1.5 text-[0.78rem] font-semibold">
+        {w.warm === false && <span className="rounded-full bg-card px-2 py-0.5">{t('w.needWarm')}</span>}
+        {w.meds === false && <span className="rounded-full bg-card px-2 py-0.5">{t('w.needMeds')}</span>}
+      </div>
+      <div className="text-[0.8rem]">{open ? t('w.openNote') : t('w.resolvedAt', { time: time(w.resolvedAt ?? w.at) })}</div>
+      {open && role !== 'agent' && (
+        <Button size="sm" variant="ok" onClick={() => patch({ action: 'wellnessResolve' }, t('w.resolved'))}>
+          <CheckCircle2 size={15} /> {t('w.resolve')}
+        </Button>
+      )}
+    </section>
+  );
+}
+
 export function CaseDrawer() {
   const { openCaseId, openCase, cases, role, run, openPass, whatIf, passCaseId, loginFor } = useApp();
   const { t, tx, lang, time } = useI18n();
@@ -367,6 +418,9 @@ export function CaseDrawer() {
                   </a>
                 )}
               </section>
+
+              {c.trackToken && <FamilyLink c={c} />}
+              {c.wellness && c.wellness.status !== 'ok' && <WellnessNote c={c} patch={patch} />}
 
               <section className="paper p-4">
                 <h3 className="mb-3 text-base">{t('d.briefing')}</h3>

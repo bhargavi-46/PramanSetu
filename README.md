@@ -29,6 +29,10 @@ Built for **WeMakeDevs Winter Hacks (Dec 17–20, 2026)** by team **Kairo**: Bha
 - **Doorstep Map**: visits grouped by ward into afternoon rounds of up to 6 homes, drawn on an OpenStreetMap map with urgency markers and the route line. Press **Simulate postman dispatch** to watch the postman travel the route. Map, List and Split views.
 - **Anti-scam Trust Pass**: each visit gets a 4-digit safety code, the agency (India Post Payments Bank), the postman's initials and badge, the visit day and window, and a QR. The pass says *Not valid until a visit is scheduled* before a round is claimed and *Expired* after the window. It carries *Not sure? Call Elderline 14567 before you open the door*. A coordinator can **cancel the visit and void the code**, which issues a new one. Download as PNG, print, or send on WhatsApp. **The postman must type the senior's code before the certificate can be recorded**; agents never see the code.
 - **Missed visits and offline mode**: if a visit fails (dry fingers, face mismatch, not home, low light), it is rescheduled and a WhatsApp/SMS goes to the senior. Agents can record visits offline and sync later.
+- **Scam Check**: paste or say any SMS or call script ("your pension is blocked, share the OTP"). Red-flag rules in all 7 languages catch OTP/PIN requests, AnyDesk/TeamViewer/APK installs, UPI collect requests, "blocked in 2 hours" threats, links, KYC updates, fake officers and prize offers. When an AI model is configured (Bedrock on AWS, Gemini elsewhere) it gives a second opinion and explains why in the elder's language; it can raise a warning but never clear a red flag. The answer is a plain verdict (*Do NOT reply. This is a scam.*), two reasons, a **Listen** button, and one-tap **Cybercrime 1930**, **Elderline 14567** and **Alert family** (WhatsApp). Nothing is stored, and every number and link is masked before the model sees the text.
+- **Winter wellness check**: when a postman completes a visit, two quick questions: enough warm clothes, blankets or heating? Medicines for the next 7 days? A "No" opens a **wellness referral** in the Rescue Queue for a ward volunteer, ASHA worker or blanket drive to close, with no second visit.
+- **Family tracking link**: each case has a read-only link (`/?track=<token>`, signed, no login) a son or daughter can open in another city. It shows the first name, district and each milestone (Requested → Postman assigned → Safety code matched → Certificate submitted → Accepted), a **cold-wave warning** when the district's overnight low is below 6 °C, and the SMS alerts they would get (clearly labelled as a simulated preview). It never shows Aadhaar, phone, PPO, ward pin code or the safety code, and agents never see the link.
+- **Service outcomes (measured)**: first-attempt completion rate, the share saved by face/iris after fingerprints failed, average hours from request to accepted certificate, seniors left unserved by today's postman slots, and wellness referrals open/resolved. All are counted from recorded events and also go into the coordinator's CSV export.
 - **Home-Verify**: a 4-question check a son or daughter can run to find the right path, with steps, a checklist and a WhatsApp share.
 - **AI preparation briefing**: **Amazon Bedrock** writes a checklist, weather tips and an arrival script in the senior's language, with an English copy for the officer.
 - **Accessibility**: A/A+ text size, high-contrast mode, keyboard-friendly dialogs, reduced-motion support, and large read-aloud subtitles wherever a spoken voice is not available.
@@ -109,6 +113,12 @@ AI order: Amazon Bedrock if `BEDROCK_MODEL_ID` is set, else Gemini if `GEMINI_AP
 - `POST /api/voice-parse` `{text, lang, name, age, district, ...}` → the parsed fields, the new case, its queue rank and the SMS safety code. Send `create:false` to parse without creating a case.
 
 All three refuse Aadhaar numbers, OTPs, PINs and account numbers.
+
+### Other routes
+
+- `POST /api/scamcheck` `{text, lang}` → `{verdict: scam|suspicious|no_flags, flags, reasons, source}`. Nothing is stored; numbers and links are masked before any model call.
+- `GET /api/track/<token>` → the read-only family view (first name, district, milestones, cold-wave warning). Forged tokens get 404.
+- `PATCH /api/cases/<id>` `{action:'verify', safetyCode, wellness:{warm, meds}}` records the wellness check; `{action:'wellnessResolve'}` (volunteer or coordinator) closes a referral.
 
 ## Temporary hosting (before AWS credits arrive)
 
@@ -196,6 +206,7 @@ Press **Take flying guide tour** on the Overview (or **Guide me** in the toolbar
 3. **0:55** Rescue Queue: open her case, show the stacked score bar, then drag **What-if weather** to 2 °C and watch the queue re-rank.
 4. **1:20** As coordinator (PIN 2580): dispatch *IPPB doorstep*, generate the Bedrock briefing in her language, open the **Trust Pass**.
 5. **1:50** As IPPB agent (PIN 4826): Doorstep Map (point at the capacity panel and the case past 48 hours) → **Simulate postman dispatch** → claim the round → type the safety code → "Code matched — DLC recorded". Show that a wrong code is blocked, then as coordinator mark it **Accepted** and watch *Pensions restored* go up.
+5b. **2:05** Scam Check: tap the *OTP scam* example → "Do NOT reply. This is a scam." with two reasons and the 1930 button. Then open a case's **Family tracking link** to show the cold-wave warning a son or daughter sees.
 6. **2:20** Switch the language to Telugu or Tamil to show the whole app change, and type a 12-digit number to show SOBO's privacy warning.
 7. **2:35** AWS: the **Live Status** page, then Lambda, the DynamoDB table, the EventBridge schedule and Bedrock in the AWS console.
 8. **2:55** Closing line.

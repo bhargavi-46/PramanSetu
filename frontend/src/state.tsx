@@ -2,13 +2,14 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 import { api, ApiError, setApiSession, type Batch, type Case, type District, type Health, type Role, type Stats } from './api';
 import { useI18n, type TKey } from './i18n';
 
-export type View = 'overview' | 'queue' | 'saathi' | 'routes' | 'home' | 'status';
+export type View = 'overview' | 'queue' | 'saathi' | 'routes' | 'home' | 'scam' | 'status';
 export type ToastKind = 'ok' | 'error' | 'info';
 export interface PendingVisit {
   caseId: string;
   name: string;
   safetyCode: string;
   at: string;
+  wellness?: { warm: boolean | null; meds: boolean | null };
 }
 
 const PINS_KEY = 'pramansetu.pins';
@@ -265,7 +266,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const left: PendingVisit[] = [];
     for (const v of pendingVisits) {
       try {
-        await api(`/api/cases/${v.caseId}`, { method: 'PATCH', json: { action: 'verify', safetyCode: v.safetyCode, offlineAt: v.at } });
+        await api(`/api/cases/${v.caseId}`, { method: 'PATCH', json: { action: 'verify', safetyCode: v.safetyCode, offlineAt: v.at, wellness: v.wellness } });
         done++;
       } catch (e) {
         // A wrong code or an already-verified visit will never succeed; drop it with a message.

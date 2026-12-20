@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { CloudSun, PhoneCall, Radio, RefreshCw, RotateCcw, Search, Snowflake, Sun, TriangleAlert } from 'lucide-react';
+import { CheckCircle2, CloudSun, HeartHandshake, PhoneCall, Radio, RefreshCw, RotateCcw, Search, Snowflake, Sun, TriangleAlert } from 'lucide-react';
 import { api } from '../api';
 import { useI18n, type TKey } from '../i18n';
 import { useApp } from '../state';
@@ -75,6 +75,44 @@ function WhatIf() {
   );
 }
 
+/** Winter wellness referrals: needs a postman found at the door, handed to volunteers / ASHA / blanket drives. */
+function WellnessReferrals() {
+  const { cases, role, run, openCase, requestRole } = useApp();
+  const { t, tx, time } = useI18n();
+  const open = cases.filter((c) => c.wellness?.status === 'open');
+  const resolved = cases.filter((c) => c.wellness?.status === 'resolved').length;
+  return (
+    <Card className="p-4" data-saathi="referrals">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <h3 className="flex items-center gap-2 text-base"><HeartHandshake size={18} className="text-saffron" /> {t('w.listTitle')}</h3>
+        <span className="text-[0.76rem] text-muted">{t('w.counts', { open: open.length, done: resolved })}</span>
+      </div>
+      <p className="mb-3 text-[0.8rem] text-muted">{t('w.listLead')}</p>
+      {open.length === 0 ? (
+        <div className="rounded-xl bg-ok-soft px-3 py-2 text-[0.84rem] font-medium text-ok">{t('w.none')}</div>
+      ) : (
+        <div className="grid gap-2 md:grid-cols-2">
+          {open.map((c) => (
+            <div key={c.id} className="flex flex-wrap items-center gap-2 rounded-xl border border-saffron/30 bg-saffron-soft/50 p-3">
+              <button onClick={() => openCase(c.id)} className="min-w-0 flex-1 text-left">
+                <div className="truncate font-semibold">{c.name} · <span className="num">{c.age}</span></div>
+                <div className="text-[0.76rem] text-muted">{tx(`district.${c.district}`)} · <span className="num">{c.wardPin}</span> · {time(c.wellness!.at)}</div>
+                <div className="mt-1 flex flex-wrap gap-1 text-[0.72rem] font-semibold">
+                  {c.wellness!.warm === false && <span className="rounded-full bg-card px-2 py-0.5">{t('w.needWarm')}</span>}
+                  {c.wellness!.meds === false && <span className="rounded-full bg-card px-2 py-0.5">{t('w.needMeds')}</span>}
+                </div>
+              </button>
+              <Button size="sm" variant="ok" onClick={() => (role === 'agent' ? requestRole('volunteer') : run(() => api(`/api/cases/${c.id}`, { method: 'PATCH', json: { action: 'wellnessResolve' } }), t('w.resolved')))}>
+                <CheckCircle2 size={15} /> {t('w.resolve')}
+              </Button>
+            </div>
+          ))}
+        </div>
+      )}
+    </Card>
+  );
+}
+
 export function RescueQueue() {
   const { cases, whatIf, openCase, role, run, highlightId, setHighlightId, districts, requestRole } = useApp();
   const { t, tx } = useI18n();
@@ -125,6 +163,7 @@ export function RescueQueue() {
       </div>
 
       <WhatIf />
+      <WellnessReferrals />
 
       <div className="flex flex-wrap items-center gap-2">
         <Segmented<Tab>

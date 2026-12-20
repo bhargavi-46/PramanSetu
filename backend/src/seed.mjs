@@ -10,7 +10,7 @@
 //   status:          new | guidance | dispatched | scheduled | verified
 //   intakeChannel:   volunteer | ivr | voice | caregiver
 
-export const SEED_VERSION = 3;
+export const SEED_VERSION = 4;
 
 // hub = the head post office the IPPB postman starts the afternoon round from.
 // Weather values are typical mid-December numbers, replaced by live Open-Meteo data.
@@ -77,6 +77,9 @@ const people = [
   ['Meenakshi Ammal', 89, 'chennai', '600004', 'family', 'ta', { widow: true, livingAlone: true, phoneType: 'keypad', biometricStatus: 'failed', mobility: 'housebound', intakeChannel: 'volunteer', ...DOOR }],
   ['Ramaswamy Iyer', 84, 'chennai', '600004', 'central', 'ta', { livingAlone: true, phoneType: 'keypad', biometricStatus: 'not_tried', mobility: 'housebound', intakeChannel: 'volunteer', ...DOOR }],
   ['Kamatchi', 79, 'chennai', '600017', 'family', 'ta', { widow: true, phoneType: 'family', biometricStatus: 'not_tried', mobility: 'with_help', intakeChannel: 'caregiver' }],
+  // Completed doorstep visits, so the outcome metrics and wellness referrals have real rows.
+  ['Lakshmamma', 83, 'hyderabad', '500016', 'family', 'te', { widow: true, livingAlone: true, phoneType: 'keypad', biometricStatus: 'not_tried', mobility: 'housebound', intakeChannel: 'volunteer', assignedChannel: 'doorstep', status: 'verified', ageH: 30, story: 'retry', wellness: { warm: false, meds: true, status: 'open' } }],
+  ['Baldev Raj', 86, 'lucknow', '226010', 'central', 'hi', { livingAlone: true, phoneType: 'keypad', biometricStatus: 'failed', mobility: 'housebound', intakeChannel: 'ivr', assignedChannel: 'doorstep', status: 'verified', certificate: 'accepted', ageH: 40, story: 'first', wellness: { warm: true, meds: false, status: 'resolved' } }],
 ];
 
 // Small fixed offsets so homes in the same pin code are spread out on the map.
@@ -129,6 +132,34 @@ export function seedCases(now = Date.now()) {
       c.assignedAt = c.history[1].at;
     }
     if (c.assignedChannel === 'doorstep') c.safetyCode = safetyCode();
+    const story = c.story;
+    delete c.story;
+    const H = (h) => new Date(Date.parse(created) + h * 3600_000).toISOString();
+    if (story) {
+      const agent = { role: 'agent', lang: 'en', actor: 'IPPB Postman' };
+      if (story === 'retry') {
+        c.history.push({ at: H(3), ...agent, event: 'claimed', params: { batch: 'HYD-500016-A', slot: '12:10' } });
+        c.history.push({ at: H(4), ...agent, event: 'missed', params: { reason: 'dry_finger', plan: 'iris_face' } });
+        c.history.push({ at: H(26), ...agent, event: 'claimed', params: { batch: 'HYD-500016-B', slot: '11:40' } });
+        c.biometricStatus = 'failed';
+      } else c.history.push({ at: H(20), ...agent, event: 'claimed', params: { batch: 'LKO-226010-A', slot: '12:30' } });
+      const v = story === 'retry' ? 27 : 21;
+      c.verifiedAt = H(v);
+      c.history.push({ at: H(v - 0.05), ...agent, event: 'code_matched' }, { at: c.verifiedAt, ...agent, event: 'verified' });
+      c.wellness = { ...c.wellness, at: c.verifiedAt };
+      if (c.wellness.status !== 'ok') c.history.push({ at: c.verifiedAt, ...agent, event: 'wellness_referral', params: { needs: c.wellness.warm === false ? 'warm' : 'meds' } });
+      if (c.wellness.status === 'resolved') {
+        c.wellness.resolvedAt = H(v + 6);
+        c.history.push({ at: c.wellness.resolvedAt, role: 'volunteer', lang: 'en', event: 'wellness_resolved' });
+      }
+      c.certificate ??= 'pending';
+      if (c.certificate === 'accepted') {
+        c.acceptedAt = H(v + 15);
+        c.history.push({ at: c.acceptedAt, role: 'coordinator', lang: 'en', event: 'accepted' });
+      }
+      c.history.sort((a, b) => a.at.localeCompare(b.at));
+      return c;
+    }
     if (c.status === 'verified') {
       c.verifiedAt = new Date(Date.parse(created) + 3 * 3600_000).toISOString();
       c.history.push({ at: c.verifiedAt, role: 'coordinator', lang: 'en', event: 'confirmed', params: { channel: c.assignedChannel } });

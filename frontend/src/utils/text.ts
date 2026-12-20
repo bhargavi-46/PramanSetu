@@ -1,4 +1,4 @@
-import type { Case, ScorePart } from '../api';
+import type { Case, ScorePart, Stats } from '../api';
 import type { Lang, Params, TKey } from '../i18n';
 
 type T = (key: TKey, params?: Params) => string;
@@ -74,15 +74,26 @@ export function downloadFile(name: string, content: BlobPart, type: string) {
   setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
 
-export function casesCsv(cases: Case[], tx: TX, lang: Lang) {
-  const head = ['case_id', 'name', 'age', 'district', 'ward_pin', 'language', 'score', 'band', 'channel', 'status', 'slot', 'created_at', 'verified_at'];
+export function casesCsv(cases: Case[], tx: TX, lang: Lang, m?: Stats & { capacityGap: number }) {
+  const head = ['case_id', 'name', 'age', 'district', 'ward_pin', 'language', 'score', 'band', 'channel', 'status', 'slot', 'created_at', 'verified_at', 'certificate', 'accepted_at', 'missed_visits', 'wellness'];
   const esc = (v: unknown) => {
     const s = String(v ?? '');
     return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
   const rows = cases.map((c) =>
-    [c.id, c.name, c.age, tx(`district.${c.district}`), c.wardPin, c.lang, c.score.total, tx(`band.${c.score.band}`), tx(`channel.${c.assignedChannel}`), tx(`status.${c.status}`), c.slot ?? '', c.createdAt, c.verifiedAt ?? ''].map(esc).join(','),
+    [c.id, c.name, c.age, tx(`district.${c.district}`), c.wardPin, c.lang, c.score.total, tx(`band.${c.score.band}`), tx(`channel.${c.assignedChannel}`), tx(`status.${c.status}`), c.slot ?? '', c.createdAt, c.verifiedAt ?? '', c.certificate ?? '', c.acceptedAt ?? '', c.history.filter((h) => h.event === 'missed').length, c.wellness?.status ?? ''].map(esc).join(','),
   );
   // BOM so Excel opens Indian scripts correctly
-  return `\uFEFF# PramanSetu report (${lang}) ${new Date().toISOString()}\n${head.join(',')}\n${rows.join('\n')}\n`;
+  const pct = (v: number | null) => (v === null ? 'n/a' : `${v}%`);
+  const summary = m
+    ? [
+        `# first_attempt_completion_rate,${pct(m.firstAttemptRate)},of ${m.firstAttemptOf} completed`,
+        `# biometric_fallback_rate,${pct(m.fallbackRate)},${m.fallbackSaved} of ${m.fallbackOf} with failed fingerprints completed`,
+        `# avg_hours_request_to_accepted,${m.avgHoursToAccepted ?? 'n/a'}`,
+        `# unserved_capacity_gap_today,${m.capacityGap}`,
+        `# wellness_referrals_open,${m.wellnessOpen}`,
+        `# wellness_referrals_resolved,${m.wellnessResolved}`,
+      ].join('\n') + '\n'
+    : '';
+  return `\uFEFF# PramanSetu report (${lang}) ${new Date().toISOString()}\n${summary}${head.join(',')}\n${rows.join('\n')}\n`;
 }

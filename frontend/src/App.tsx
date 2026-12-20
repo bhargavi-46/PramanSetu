@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Activity, Contrast, Home, Languages, LayoutDashboard, ListOrdered, Lock, MapPinned, Phone, Plane, RefreshCw, Settings2, UserPlus } from 'lucide-react';
+import { Activity, Contrast, Home, Languages, LayoutDashboard, ListOrdered, Lock, MapPinned, Phone, Plane, RefreshCw, Settings2, ShieldAlert, UserPlus } from 'lucide-react';
 import type { Role } from './api';
 import { LANGS, useI18n, type Lang, type TKey } from './i18n';
 import { useApp, type View } from './state';
@@ -16,6 +16,7 @@ import { RescueQueue } from './views/RescueQueue';
 import { PramanSaathi } from './views/PramanSaathi';
 import { HomeVerify } from './views/HomeVerify';
 import { LiveStatus } from './views/LiveStatus';
+import { ScamCheck } from './views/ScamCheck';
 
 // Leaflet is only loaded when the map is opened.
 const DoorstepRoutes = lazy(() => import('./views/DoorstepRoutes'));
@@ -26,6 +27,7 @@ const NAV: { id: View; icon: typeof Home; label: TKey }[] = [
   { id: 'saathi', icon: Phone, label: 'nav.saathi' },
   { id: 'routes', icon: MapPinned, label: 'nav.routes' },
   { id: 'home', icon: Home, label: 'nav.home' },
+  { id: 'scam', icon: ShieldAlert, label: 'nav.scam' },
 ];
 const MOBILE_NAV = [...NAV, { id: 'status' as View, icon: Activity, label: 'nav.status' as TKey }];
 
@@ -212,7 +214,7 @@ export default function App() {
   const [sheet, setSheet] = useState(false);
 
   const page = (() => {
-    if (app.boot !== 'ready' && app.view !== 'home' && app.view !== 'status') return <BootScreen />;
+    if (app.boot !== 'ready' && app.view !== 'home' && app.view !== 'status' && app.view !== 'scam') return <BootScreen />;
     switch (app.view) {
       case 'overview':
         return <Overview />;
@@ -228,6 +230,8 @@ export default function App() {
         );
       case 'home':
         return <HomeVerify />;
+      case 'scam':
+        return <ScamCheck />;
       case 'status':
         return <LiveStatus />;
     }
@@ -247,9 +251,9 @@ export default function App() {
                   key={n.id}
                   onClick={() => app.go(n.id)}
                   aria-current={active ? 'page' : undefined}
-                  className={cx('relative whitespace-nowrap rounded-xl px-3 py-2 text-[0.9rem] font-semibold transition', active ? 'text-teal' : 'text-ink/80 hover:text-ink')}
+                  className={cx('relative flex h-16 max-w-[8.5rem] items-center justify-center px-2.5 text-center text-[0.84rem] font-semibold leading-tight transition xl:text-[0.9rem]', active ? 'text-teal' : 'text-ink/80 hover:text-ink')}
                 >
-                  {active && <motion.span layoutId="nav-active" className="absolute inset-x-2 -bottom-[13px] h-[3px] rounded-full bg-teal" transition={{ type: 'spring', stiffness: 420, damping: 34 }} />}
+                  {active && <motion.span layoutId="nav-active" className="absolute inset-x-2 bottom-0 h-[3px] rounded-full bg-teal" transition={{ type: 'spring', stiffness: 420, damping: 34 }} />}
                   {t(n.label)}
                 </button>
               );
@@ -313,7 +317,7 @@ export default function App() {
       </footer>
 
       {/* mobile bottom tab bar */}
-      <nav className="fixed inset-x-0 bottom-0 z-[600] grid grid-cols-6 border-t border-line bg-card/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden">
+      <nav className="fixed inset-x-0 bottom-0 z-[600] grid grid-cols-7 border-t border-line bg-card/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden">
         {MOBILE_NAV.map((n) => (
           <button key={n.id} onClick={() => app.go(n.id)} aria-current={app.view === n.id ? 'page' : undefined} className={cx('flex flex-col items-center gap-0.5 px-0.5 py-2 text-[0.62rem] font-semibold', app.view === n.id ? 'text-teal' : 'text-muted')}>
             <n.icon size={20} />
