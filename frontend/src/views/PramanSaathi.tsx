@@ -57,7 +57,8 @@ export function PramanSaathi() {
   useEffect(() => {
     transcriptRef.current?.scrollTo({ top: transcriptRef.current.scrollHeight, behavior: 'smooth' });
   }, [lines]);
-  useEffect(() => () => stopSpeaking(), []);
+  // Leaving the phone page stops only the phone line's voice, never SOBO's.
+  useEffect(() => () => stopSpeaking('calm'), []);
   // voices load asynchronously in Chrome
   const [, force] = useState(0);
   useEffect(() => {

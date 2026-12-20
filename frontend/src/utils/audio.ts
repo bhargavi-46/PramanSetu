@@ -93,8 +93,11 @@ let current: HTMLAudioElement | null = null;
 let stopLoop: (() => void) | null = null;
 let finishCurrent: (() => void) | null = null;
 let generation = 0;
+let speaker: 'guide' | 'calm' = 'calm';
 
-export function stopSpeaking() {
+/** Stops whatever is speaking. Pass a voice to stop only that voice (a page leaving must not cut off SOBO). */
+export function stopSpeaking(only?: 'guide' | 'calm') {
+  if (only && only !== speaker) return;
   generation++;
   current?.pause();
   current = null;
@@ -166,6 +169,7 @@ async function playClip(src: string, opts: SpeakOpts) {
 /** Speaks text and resolves when finished. Reports which voice was used. */
 export async function speak(text: string, lang: Lang, opts: SpeakOpts): Promise<VoiceMode> {
   stopSpeaking();
+  speaker = opts.voice ?? 'calm';
   const gen = generation;
   const subtitles = async () => {
     opts.onStart?.('subtitles');
