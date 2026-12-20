@@ -45,13 +45,13 @@ PART 4: PROTOTYPE (1:44 - 2:02)
 ----------------------------------------------------------------
 PART 5: ANIMATION + AWS (2:02 - 2:56)
 ----------------------------------------------------------------
-10) 2:02-2:30  ANIM  AWS architecture diagram (Amplify LIVE -> API Gateway -> Lambda -> DynamoDB, EventBridge, Bedrock, Polly; "AWS SAM template")
-   "Under the hood: a React and Tailwind front end, live on A.W.S. Amplify Hosting in the Mumbai region. The back end is a Node.js A.W.S. Lambda function behind A.P.I. Gateway, with DynamoDB for cases, EventBridge Scheduler for a five A.M. weather refresh, Amazon Bedrock for A.I. briefings and Amazon Polly for the phone voice, all in one A.W.S. S.A.M. template."
+10) 2:02-2:20  CLIP  scene10-aws-architecture-animated-25s.mp4   (NEW animated AWS diagram with live numbers; start it at "Under the hood", trim the end to fit)
+   "Under the hood, everything runs on A.W.S. in Mumbai. The React front end is hosted on A.W.S. Amplify. Requests go through Amazon A.P.I. Gateway to A.W.S. Lambda, every case is stored in Amazon DynamoDB, EventBridge Scheduler refreshes the weather every morning at five, and Amazon Polly speaks to seniors."
 
-11) 2:30-2:35  CLIP  scene11-2m30s-aws-amplify-console-5s.mp4
-   "While our credits were being verified, the same code runs on Render with Gemini, and moves to Lambda with one command."
+11) 2:20-2:36  CLIP  scene12-aws-backend-live-16s.mp4   (NEW; replaces the old 5-second Amplify clip)
+   "This is the live stack, not a diagram: one S.A.M. template, deployed with CloudFormation. Lambda means no server to keep awake, DynamoDB keeps every case safe, and Amazon Bedrock switches on once our account verification completes."
 
-12) 2:35-2:48  ANIM  Learning
+12) 2:36-2:48  ANIM  Learning
    "We learned to design for people who can't use apps, and to keep every number honest: nothing counts as done until the pension is paid."
 
 13) 2:48-2:56  ANIM  Closing, with the live link main.d3ldemri3r9v9c.amplifyapp.com

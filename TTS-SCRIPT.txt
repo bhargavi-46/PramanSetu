@@ -1,0 +1,25 @@
+Six A.M., eight degrees, fog. An eighty-year-old pensioner has stood in a bank queue for two and a half hours, just to prove she's alive. One failed fingerprint scan, and she's told to come back tomorrow.
+
+This isn't rare. Jeevan Pramaan gets over ninety-seven thousand YouTube searches a month. The tools exist: face authentication, and India Post Payments Bank doorstep visits. What's missing is triage, trust and coordination, in the senior's own language. That's Praman Setu.
+
+No smartphone? Lakshmi Narayana calls Praman Saathi and answers in Telugu with the keypad. Her request lands in the Rescue Queue, and she gets an SMS with a four-digit safety code.
+
+Families use Home-Verify: four quick questions pick the safest route. Here, an I.P.P.B. doorstep visit, with what to keep ready.
+
+Every request gets a fair, explainable priority from three factors: need, time waited, and travel risk from live weather. Slide to a two-degree cold wave, and the most vulnerable jump to the top.
+
+But a district may have two hundred requests and only thirty doorstep visits a day. The Capacity Planner gives visits to those who need them most, offers everyone else a safe alternative, and escalates anyone who can't wait. Add three agents, and thirty visits become forty-eight.
+
+Every visit gets a Trust Pass. The postman must type the senior's safety code, and his screen shows her name only on a match. Aadhaar, O.T.P. and P.I.N. numbers are blocked everywhere in the app.
+
+Scam Check flags "share your O.T.P." messages and explains why, in Telugu or six other languages.
+
+And a case closes only when the pension office accepts the certificate and the payment is confirmed. Not before.
+
+Under the hood, everything runs on A.W.S. in Mumbai. The React front end is hosted on A.W.S. Amplify. Requests go through Amazon A.P.I. Gateway to A.W.S. Lambda, every case is stored in Amazon DynamoDB, EventBridge Scheduler refreshes the weather every morning at five, and Amazon Polly speaks to seniors.
+
+This is the live stack, not a diagram: one S.A.M. template, deployed with CloudFormation. Lambda means no server to keep awake, DynamoDB keeps every case safe, and Amazon Bedrock switches on once our account verification completes.
+
+We learned to design for people who can't use apps, and to keep every number honest: nothing counts as done until the pension is paid.
+
+Praman Setu. Because no senior should risk a winter morning just to prove they're alive. Thank you.
