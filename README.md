@@ -14,16 +14,42 @@ PramanSetu is a **coordination layer** that works alongside the services that al
 
 Built for **WeMakeDevs Winter Hacks (Dec 17–20, 2026)** by team **Kairo**: Bhargavi Piridi and Devraj Singh.
 
+## Contents
+
+1. [Live on AWS](#live-on-aws-mumbai-ap-south-1)
+2. [What's in it](#whats-in-it)
+3. [System design](#system-design)
+4. [Run it locally](#run-it-locally-2-minutes)
+5. [Deploy to AWS](#deploy-to-aws)
+6. [Demo video](#demo-video)
+
 ## Live on AWS (Mumbai, ap-south-1)
 
-- **App:** https://main.d3ldemri3r9v9c.amplifyapp.com (AWS Amplify Hosting)
-- **API:** https://sx52y5pf9l.execute-api.ap-south-1.amazonaws.com/api/health (API Gateway HTTP API + AWS Lambda, Node 22)
-- **Data:** Amazon DynamoDB (on-demand, kept permanently)
-- **Weather job:** Amazon EventBridge Scheduler runs a Lambda every day at 05:00 IST
-- **Voice:** Amazon Polly (Kajal, Hindi and English)
-- **AI:** Amazon Bedrock (Nova Lite, APAC inference profile) is wired in. Our new account's verification was still pending at submission time, so Bedrock calls were refused and the app used its built-in rules; the Live Status page shows this honestly.
+[![PramanSetu on AWS: animated architecture with live numbers from the running stack](docs/aws-architecture.gif)](demo-video/scene10-aws-architecture-animated-25s.mp4)
 
-The whole backend is the CloudFormation stack `pramansetu`, built from [template.yaml](template.yaml).
+*The animation follows a real request through the stack. The "Measured live from AWS" panel was filled by calling the deployed API while recording. Click it for the 1080p video, or watch [the AWS console walkthrough](demo-video/scene12-aws-backend-live-16s.mp4).*
+
+| | |
+|---|---|
+| **App** | https://main.d3ldemri3r9v9c.amplifyapp.com |
+| **API health** | https://sx52y5pf9l.execute-api.ap-south-1.amazonaws.com/api/health |
+| **Region** | Asia Pacific (Mumbai), `ap-south-1`, close to the users |
+| **Infrastructure as code** | One AWS SAM template, [template.yaml](template.yaml), deployed as the CloudFormation stack `pramansetu` |
+
+### AWS services and why we chose each one
+
+| AWS service | How we use it | How it helped |
+|---|---|---|
+| **AWS Amplify Hosting** | Hosts the React single-page app over HTTPS | Families, coordinators and agents open it on any phone or laptop, served from India |
+| **Amazon API Gateway** (HTTP API) | One route, `ANY /api/{proxy+}`, with CORS, in front of the backend | Secure public entry point that scales by itself; cheaper and faster than a REST API for this use |
+| **AWS Lambda** (Node.js 22, arm64) | All backend logic: priority scoring, capacity planner, keypad and voice intake, doorstep routing, roles, privacy guard, scam rules | No server to manage or keep awake; about 0.1–0.3 s warm responses; pay only per request |
+| **Amazon DynamoDB** (on-demand) | Single table for cases, districts, rounds and weather | Data is permanent and fast; a case logged by phone appears to the coordinator immediately |
+| **Amazon EventBridge Scheduler** | Runs the weather Lambda every day at 05:00 IST | Cold-wave risk is fresh before seniors would queue at dawn, with no one pressing a button |
+| **Amazon Polly** | Speaks prompts and results (Kajal, Hindi and English) | Seniors who cannot read a screen still hear what to do |
+| **AWS CloudFormation + AWS SAM** | Creates every resource above, plus IAM roles, from one template | The whole backend can be rebuilt identically in about 2 minutes |
+| **Amazon S3** | Holds the Lambda code package for CloudFormation | Deploys without a local toolchain |
+| **Amazon CloudWatch Logs** | Logs from both Lambdas | We check errors and confirm the daily weather run |
+| **Amazon Bedrock** (Nova Lite, APAC inference profile) | Written into the code for briefings and spoken-intake parsing | **Not live yet.** Our new account's verification was still pending at submission time, so AWS refused Bedrock calls and the app used its rule-based fallback. The in-app **Live Status** page shows "Fallback", not "Live". |
 
 ## What's in it
 
@@ -69,25 +95,186 @@ The whole backend is the CloudFormation stack `pramansetu`, built from [template
 
 The PINs are shown in the sign-in dialog for judges. Change them with `COORDINATOR_PIN` and `AGENT_PIN`.
 
-## Architecture
+## System design
 
+### 1. High-level architecture
+
+```mermaid
+flowchart LR
+    subgraph Users["Users"]
+        S["Senior / family<br/>phone or laptop"]
+        C["District coordinator"]
+        A["IPPB agent (postman)"]
+        V["Referral volunteer"]
+    end
+
+    subgraph AWS["AWS Cloud · ap-south-1 (Mumbai)"]
+        AMP["AWS Amplify Hosting<br/>React SPA"]
+        APIGW["Amazon API Gateway<br/>HTTP API · /api/{proxy+}"]
+        L1["AWS Lambda · ApiFunction<br/>Node.js 22 · arm64"]
+        DDB[("Amazon DynamoDB<br/>single table · on-demand")]
+        POLLY["Amazon Polly<br/>hi-IN / en-IN"]
+        BR["Amazon Bedrock<br/>Nova Lite (pending verification)"]
+        SCH["EventBridge Scheduler<br/>cron 05:00 IST"]
+        L2["AWS Lambda · ColdWaveFunction"]
+        CW["CloudWatch Logs"]
+    end
+
+    subgraph Ext["External (free, open data)"]
+        OM["Open-Meteo<br/>MET Norway backup"]
+        OSM["OpenStreetMap tiles"]
+    end
+
+    S & C & A & V -->|HTTPS| AMP
+    AMP -->|"fetch · JSON"| APIGW
+    APIGW -->|proxy integration| L1
+    L1 -->|"Get / Put / Scan"| DDB
+    L1 -->|SynthesizeSpeech| POLLY
+    L1 -.->|"Converse API<br/>falls back to rules"| BR
+    SCH -->|daily| L2
+    L2 -->|forecast| OM
+    L2 -->|tonight's minimum| DDB
+    L1 & L2 --> CW
+    AMP -.->|map tiles| OSM
 ```
-React + Tailwind + Framer Motion + Leaflet + Recharts  ──(AWS Amplify Hosting)
-        │
-        ▼
-API Gateway HTTP API  /api/{proxy+}
-        │
-        ▼
-AWS Lambda (Node.js 22): queue · scoring · IVR intake · routes · roles · privacy guard · audit
-        ├── Amazon DynamoDB      cases, districts, claimed rounds (single table)
-        ├── Amazon Bedrock       briefings and spoken-intake parsing (Converse API)
-        ├── Amazon Polly         phone-line voice (Kajal, hi-IN / en-IN)
-        └── Sarvam AI (optional) Bulbul voices for all 7 languages, Saaras speech to text
 
-EventBridge Scheduler (05:00 IST) ──► Lambda ──► Open-Meteo ──► DynamoDB
+### 2. Request flow: a senior calls the keypad line
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Senior as Senior (keypad phone)
+    participant Web as Amplify · React app
+    participant GW as API Gateway
+    participant Fn as Lambda (ApiFunction)
+    participant DB as DynamoDB
+    participant Polly as Amazon Polly
+
+    Senior->>Web: Calls Praman Saathi, presses 2-1-1-2
+    Web->>GW: POST /api/ivr {digits, lang}
+    GW->>Fn: invoke (HTTP API proxy event)
+    Fn->>Fn: Privacy guard rejects Aadhaar / OTP / PIN
+    Fn->>Fn: Triage + 3-factor priority score
+    Fn->>DB: PutItem CASE#id (status Requested)
+    Fn-->>Web: case, queue rank, 4-digit safety code
+    Web->>GW: POST /api/tts {text, lang}
+    GW->>Fn: invoke
+    Fn->>Polly: SynthesizeSpeech
+    Polly-->>Fn: MP3 audio
+    Fn-->>Web: audioBase64
+    Web-->>Senior: Spoken confirmation + SMS preview
 ```
 
-Everything is defined in [template.yaml](template.yaml) (AWS SAM). The same handler also runs as a plain Node server ([backend/dev-server.mjs](backend/dev-server.mjs)) for local use and for temporary hosting.
+### 3. Scheduled job: morning cold-wave refresh
+
+```mermaid
+sequenceDiagram
+    participant EB as EventBridge Scheduler
+    participant Fn as Lambda (ColdWaveFunction)
+    participant WX as Open-Meteo / MET Norway
+    participant DB as DynamoDB
+    EB->>Fn: 05:00 IST every day
+    loop 7 districts
+        Fn->>WX: Forecast for district lat/lon
+        WX-->>Fn: Tonight's minimum, heat, rain
+    end
+    Fn->>DB: Update DISTRICT#* weather
+    Note over DB: Next queue read re-ranks every case<br/>by today's travel risk
+```
+
+### 4. Case lifecycle (state machine)
+
+```mermaid
+stateDiagram-v2
+    [*] --> Requested
+    Requested --> Reviewed
+    Reviewed --> Assigned: coordinator picks a path
+    Assigned --> VisitScheduled: agent claims a round
+    VisitScheduled --> AtDoor
+    AtDoor --> CertificateGenerated: safety code matches
+    AtDoor --> VisitScheduled: visit failed, rescheduled
+    CertificateGenerated --> Accepted: pension office accepts
+    CertificateGenerated --> Requested: not accepted, escalated
+    Accepted --> PaymentConfirmed: coordinator confirms payment
+    PaymentConfirmed --> [*]
+```
+
+A case counts as done only when the payment is confirmed, not when the certificate is generated.
+
+### 5. Data model (DynamoDB single table)
+
+| Partition key `pk` | Item | Main attributes |
+|---|---|---|
+| `CASE#<id>` | One pensioner case | name, age, district, ward, language, channel, needs, status, safety code (never sent to agents), audit timeline |
+| `DISTRICT#<code>` | One of 7 districts | lat/lon, tonight's minimum, heat, rain, weather source, updated at |
+| `CLAIM#<round>` | A doorstep round an agent has claimed | agent, claimed at |
+| `META#<key>` | Seed marker and settings | version, seeded at |
+
+Doorstep rounds (up to 6 homes, 11:30–14:30, grouped by ward) and priority scores are computed in Lambda on each read, so they always reflect today's weather. On-demand billing, so there is no capacity to plan. The table is seeded on first use and survives redeploys.
+
+### 6. API surface
+
+| Method and path | Purpose | Who |
+|---|---|---|
+| `GET /api/health` | Platform, region, store, AI and voice mode, weather coverage, call counts | Anyone |
+| `GET /api/cases` · `PATCH /api/cases/{id}` | Ranked queue; assign, verify, accept, payment and wellness actions | Role-checked on the server |
+| `POST /api/ivr` · `/api/voice-parse` · `/api/intake/parse` | Keypad, spoken and typed intake | Public lines |
+| `POST /api/homecheck` | Family Home-Verify questions → safest route | Anyone |
+| `POST /api/planner` | District capacity plan (simulated seniors) | Coordinator view |
+| `GET /api/batches` | Doorstep rounds for the map, computed from the queue | Agent, coordinator |
+| `POST /api/districts/refresh` | Refresh district weather on demand | Coordinator |
+| `POST /api/scamcheck` | Scam verdict with reasons; nothing stored | Anyone |
+| `POST /api/tts` · `/api/stt` | Polly or Sarvam voice; speech-to-text | Anyone |
+| `GET /api/track/{token}` | Signed, read-only family tracking view | Link holder |
+
+### 7. Security and privacy
+
+- **Least-privilege IAM** generated by SAM: the API Lambda can only use its own table, `polly:SynthesizeSpeech` and `bedrock:InvokeModel`. The weather Lambda can only use the table.
+- **No secrets in the browser.** Optional keys (Sarvam, Gemini) are Lambda environment variables; the Sarvam key is a `NoEcho` CloudFormation parameter.
+- **Privacy guard on the server** rejects Aadhaar numbers, OTPs, PINs and account numbers before anything is stored or sent to a model. Numbers and links are masked before any AI call.
+- **Role checks on the server** (coordinator, agent, volunteer), not just hidden buttons.
+- **Trust Pass:** the agent must type the senior's 4-digit code, and sees the senior's name only on a match.
+- **Signed family links** (`/api/track/<token>`) reveal milestones only; forged tokens get 404.
+- **Audit timeline** on every case.
+
+### 8. Reliability and graceful degradation
+
+| If this fails | The app does this |
+|---|---|
+| Amazon Bedrock refuses or times out | Rule-based briefings and scam rules; Live Status shows "Fallback" |
+| Open-Meteo hits its free limit | MET Norway is used instead; the source is shown |
+| Polly or Sarvam is unavailable | Browser voices, then large read-aloud subtitles |
+| No microphone | The voice box takes typed text |
+| Agent has no signal | Visits recorded offline and synced later |
+
+Each fallback is labelled in the UI, so the app never shows a "Live" badge for something that is not working.
+
+### 9. Key design decisions
+
+| Decision | Why | Trade-off |
+|---|---|---|
+| Serverless (Lambda + HTTP API) over a container or VM | Spiky, seasonal load (November), zero idle cost, no patching | Cold starts of about 1–2 s on the first call after idle |
+| DynamoDB single table over a relational database | Simple key lookups; on-demand billing; no connections to manage from Lambda | Queue ranking is computed in Lambda, not by queries |
+| Mumbai region | Users are in India; lowest latency | Some Bedrock models are served through the APAC inference profile |
+| One handler for Lambda and a plain Node server | Same code runs locally and on backup hosting | Request translation layer in [handler.mjs](backend/src/handler.mjs) |
+| AWS SAM / CloudFormation | Whole stack reproducible from one file, reviewable in Git | — |
+
+### 10. Cost
+
+All usage fits in the AWS Free Tier or a few cents a month for a district pilot: on-demand DynamoDB, Lambda per request, HTTP API per million calls, Polly per character. Nothing runs or bills while idle.
+
+### Tech stack
+
+| Layer | Technology |
+|---|---|
+| Frontend | React 19, TypeScript, Vite, Tailwind CSS, Framer Motion, Leaflet, Recharts, Rive (SOBO guide) |
+| Backend | Node.js 22 (ES modules), AWS SDK for JavaScript v3 |
+| Data | Amazon DynamoDB (JSON file locally) |
+| Voice | Amazon Polly; Sarvam AI Bulbul (optional); browser speech as the last fallback |
+| AI | Amazon Bedrock (Converse API), Google Gemini when Bedrock is not configured, rule-based templates otherwise |
+| Infrastructure | AWS SAM, CloudFormation, Amplify Hosting ([amplify.yml](amplify.yml)) |
+
+The same handler also runs as a plain Node server ([backend/dev-server.mjs](backend/dev-server.mjs)) for local use and the backup hosting.
 
 ## Run it locally (2 minutes)
 
@@ -157,12 +344,13 @@ Otherwise the easiest way is **AWS CloudShell**, a terminal inside the AWS conso
 
 ### 1. Backend (Lambda, API Gateway, DynamoDB, EventBridge)
 
-Sign in to the AWS console, switch the region (top right) to **US East (N. Virginia) us-east-1**, and open **CloudShell** (the `>_` icon in the top bar). Paste:
+Sign in to the AWS console, switch the region (top right) to **Asia Pacific (Mumbai) ap-south-1**, and open **CloudShell** (the `>_` icon in the top bar). Paste:
 
 ```bash
 git clone https://github.com/bhargavi-46/PramanSetu.git && cd PramanSetu
 sam deploy --template-file template.yaml --stack-name pramansetu --resolve-s3 \
-  --capabilities CAPABILITY_IAM --region us-east-1 --no-confirm-changeset
+  --capabilities CAPABILITY_IAM --region ap-south-1 --no-confirm-changeset \
+  --parameter-overrides BedrockModelId=apac.amazon.nova-lite-v1:0
 ```
 
 To add Sarvam voices, first save the key once in CloudShell's home folder (it stays there between sessions, outside the repo). Type it yourself:
@@ -171,30 +359,30 @@ To add Sarvam voices, first save the key once in CloudShell's home folder (it st
 read -s -p "Sarvam key: " K && echo "$K" > ~/.sarvam && chmod 600 ~/.sarvam
 ```
 
-Then append `--parameter-overrides SarvamApiKey=$(cat ~/.sarvam)` to the `sam deploy` command. Add it **every time** you deploy: without it the key goes back to empty and the app falls back to Polly.
+Then add `SarvamApiKey=$(cat ~/.sarvam)` to the `--parameter-overrides` line. Add it **every time** you deploy: without it the key goes back to empty and the app falls back to Polly.
 
 It takes 2–4 minutes and ends with `Successfully created/updated stack`. Then print the API address and check it:
 
 ```bash
-API=$(aws cloudformation describe-stacks --stack-name pramansetu --region us-east-1 \
+API=$(aws cloudformation describe-stacks --stack-name pramansetu --region ap-south-1 \
   --query "Stacks[0].Outputs[?OutputKey=='ApiUrl'].OutputValue" --output text); echo $API
 curl -s $API/api/health
 ```
 
-The health check should show `"store":"dynamodb"`, `"ai":"bedrock"` and `"tts":"polly"`. Copy the `ApiUrl`.
+The health check should show `"platform":"aws-lambda"`, `"store":"dynamodb"` and `"tts":"polly"`. Copy the `ApiUrl`.
 
 ### Does it redeploy by itself?
 
 | Part | After you push to `main` |
 |---|---|
-| **Frontend (Amplify)** | **Yes.** Amplify watches the `main` branch and rebuilds in about 3 minutes. |
+| **Frontend (Amplify)** | **Yes**, when the Amplify app is connected to GitHub. Ours was uploaded by hand (Deploy updates → drag and drop the built `dist` zip). |
 | **Backend (SAM: Lambda, DynamoDB, API)** | **No.** Run this in CloudShell after each backend change (about 2 minutes): |
 
 ```bash
 cd ~/PramanSetu && git pull
 sam deploy --template-file template.yaml --stack-name pramansetu --resolve-s3 \
-  --capabilities CAPABILITY_IAM --region us-east-1 --no-confirm-changeset \
-  --parameter-overrides SarvamApiKey=$(cat ~/.sarvam)
+  --capabilities CAPABILITY_IAM --region ap-south-1 --no-confirm-changeset \
+  --parameter-overrides BedrockModelId=apac.amazon.nova-lite-v1:0 SarvamApiKey=$(cat ~/.sarvam)
 ```
 
 Frontend-only changes need nothing. The DynamoDB data survives redeploys.
@@ -209,28 +397,24 @@ Frontend-only changes need nothing. The DynamoDB data survives redeploys.
 
 ### If something goes wrong
 
-- **The briefing says "Rule-based template":** open **Bedrock → Model catalog → Amazon Nova Lite** in us-east-1 and request or confirm access, then try again. No redeploy needed.
+- **The briefing says "Rule-based template":** open **Bedrock → Model catalog → Amazon Nova Lite** in ap-south-1 and request or confirm access, then try again. No redeploy needed. A brand-new account can be refused until AWS finishes verifying it.
 - **The app says it cannot reach the API:** check `VITE_API_URL` in Amplify (no trailing slash), then **Redeploy this version**.
-- **To delete everything:** run `sam delete --stack-name pramansetu --region us-east-1` in CloudShell, and delete the app in Amplify.
+- **To delete everything:** run `sam delete --stack-name pramansetu --region ap-south-1` in CloudShell, and delete the app in Amplify.
 
 ### Cost
 
 A few dollars at most, paid from your credits: on-demand DynamoDB, Lambda, HTTP API, and small Bedrock and Polly calls. Set a budget alert at **Billing → Budgets → Create budget → $5** to be safe.
 
-## Demo video plan (under 3 minutes)
+## Demo video
 
-Press **Take flying guide tour** on the Overview (or **Guide me** in the toolbar) and SOBO walks the same path in about a minute, in any of the 7 languages.
+The screen recordings used in the submission video are in [demo-video/](demo-video), including the two AWS clips:
 
-1. **0:00** The problem, on the before/after slider: 6 AM, 8 °C fog, 2.5 hours standing, fingerprint fails.
-2. **0:25** Praman Saathi: Lakshmi Narayana presses **Speak naturally** and says her problem in Telugu (Sarvam voice answers). The SMS with her safety code appears and she lands in the queue. Or press 2 → 1 → 1 → 2 → 1 → 1 on the keypad.
-3. **0:55** Rescue Queue: open her case, show the stacked score bar, then drag **What-if weather** to 2 °C and watch the queue re-rank.
-4. **1:20** As coordinator (PIN 2580): dispatch *IPPB doorstep*, generate the Bedrock briefing in her language, open the **Trust Pass**.
-5. **1:50** As IPPB agent (PIN 4826): Doorstep Map (point at the capacity panel and the case past 48 hours) → **Simulate postman dispatch** → claim the round → type the safety code → "Code matched — DLC recorded". Show that a wrong code is blocked, then as coordinator mark it **Accepted**, then confirm the **pension payment** as its own step.
-4b. **1:40** **Capacity Planner**: 200 requests, 30 visits. Show the split bar, open one escalated person to show the three factors, then drag *Agents on duty* from 5 to 8 and watch who moves into today's visits.
-5b. **2:05** Scam Check: tap the *OTP scam* example → "Do NOT reply. This is a scam." with two reasons and the 1930 button. Then open a case's **Family tracking link** to show the cold-wave warning a son or daughter sees.
-6. **2:20** Switch the language to Telugu or Tamil to show the whole app change, and type a 12-digit number to show SOBO's privacy warning.
-7. **2:35** AWS: the **Live Status** page, then Lambda, the DynamoDB table, the EventBridge schedule and Bedrock in the AWS console.
-8. **2:55** Closing line.
+| Clip | Shows |
+|---|---|
+| [scene10-aws-architecture-animated-25s.mp4](demo-video/scene10-aws-architecture-animated-25s.mp4) | Animated architecture with live numbers from the deployed API |
+| [scene12-aws-backend-live-16s.mp4](demo-video/scene12-aws-backend-live-16s.mp4) | Live Status page, the CloudFormation stack, API Gateway → Lambda and the DynamoDB items in the AWS console |
+
+To walk through the app yourself, press **Take flying guide tour** on the Overview (or **Guide me** in the toolbar): SOBO walks the main path in about a minute, in any of the 7 languages. Then try the keypad line (2 → 1 → 1 → 2 → 1 → 1), the What-if weather slider, the Capacity Planner, Scam Check and **Live Status**.
 
 ## AI tools used
 
