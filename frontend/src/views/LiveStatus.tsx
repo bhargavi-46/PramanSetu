@@ -56,7 +56,8 @@ export function LiveStatus() {
     checkHealth();
   };
   const voiceOk = !!h && h.tts !== 'browser' && (h.voiceCalls?.failed ?? 0) <= (h.voiceCalls?.ok ?? 0);
-  const aiOk = !!h && h.ai !== 'template' && (h.aiCalls?.failed ?? 0) <= (h.aiCalls?.ok ?? 0);
+  // Live only once a real AI call has succeeded: each server copy keeps its own counts.
+  const aiOk = !!h && h.ai !== 'template' && (h.aiCalls?.ok ?? 0) > 0 && (h.aiCalls?.failed ?? 0) <= (h.aiCalls?.ok ?? 0);
   const storeKey: TKey = !h ? 'st.db.memory' : h.store === 'dynamodb' ? 'st.db.dynamodb' : h.store === 'file' ? (h.platform === 'render' ? 'st.db.fileEphemeral' : 'st.db.file') : 'st.db.memory';
 
   return (
