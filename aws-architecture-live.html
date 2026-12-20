@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>PramanSetu on AWS</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --bg:#0b1220; --panel:#111a2e; --line:#26324d; --text:#e8eefc; --muted:#8fa0c2;
+          --orange:#ff9900; --purple:#a166ff; --blue:#4d8dff; --pink:#ff4f8b; --green:#2ecc8f; --teal:#1fc2c2; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  html,body { width:100%; height:100%; background:var(--bg); overflow:hidden; font-family:"Segoe UI", system-ui, sans-serif; color:var(--text); }
+  #stage { width:1920px; height:1080px; position:absolute; left:50%; top:50%; transform-origin:center; }
+  .bgGrid { position:absolute; inset:0; background-image:radial-gradient(#1a2540 1px, transparent 1px); background-size:32px 32px; opacity:.7; }
+  header { position:absolute; left:80px; top:36px; right:80px; display:flex; justify-content:space-between; align-items:flex-start; opacity:0; animation:fadeUp .8s .2s forwards; }
+  h1 { font-size:58px; font-weight:800; letter-spacing:-1px; }
+  h1 span { color:var(--orange); }
+  .sub { font-size:26px; color:var(--muted); margin-top:8px; }
+  .region { display:flex; align-items:center; gap:12px; border:2px solid var(--line); background:var(--panel); border-radius:999px; padding:14px 26px; font-size:24px; font-weight:600; }
+  .dot { width:14px; height:14px; border-radius:50%; background:var(--green); box-shadow:0 0 0 0 rgba(46,204,143,.7); animation:pulse 1.6s infinite; }
+  svg#wires { position:absolute; inset:0; }
+  .wire { fill:none; stroke:var(--line); stroke-width:4; }
+  .wire.on { stroke:url(#flow); stroke-width:5; }
+  .node { position:absolute; width:250px; padding:16px 18px; border-radius:22px; background:var(--panel); border:2px solid var(--line);
+          text-align:center; opacity:0; transform:scale(.85); transition:transform .5s, box-shadow .5s, border-color .5s, opacity .5s; }
+  .node.show { opacity:1; transform:scale(1); }
+  .node.lit { transform:scale(1.07); }
+  .node .ic { width:60px; height:60px; margin:0 auto 10px; border-radius:18px; display:grid; place-items:center; }
+  .node .ic svg { width:36px; height:36px; stroke:#fff; fill:none; stroke-width:2.2; stroke-linecap:round; stroke-linejoin:round; }
+  .node .name { font-size:25px; font-weight:700; line-height:1.15; }
+  .node .role { font-size:19px; color:var(--muted); margin-top:6px; line-height:1.25; }
+  .node.pending { border-style:dashed; }
+  .node.pending .tag { display:inline-block; margin-top:8px; font-size:16px; font-weight:600; color:#ffb547; border:1.5px solid #ffb547; border-radius:999px; padding:2px 12px; }
+  .packet { position:absolute; width:26px; height:26px; margin:-13px 0 0 -13px; border-radius:50%; background:#fff; opacity:0;
+            box-shadow:0 0 18px 6px rgba(255,255,255,.55); z-index:5; }
+  #caption { position:absolute; left:50%; bottom:40px; transform:translateX(-50%); background:rgba(17,26,46,.95); border:2px solid var(--line);
+             border-radius:22px; padding:22px 40px; font-size:34px; font-weight:600; white-space:nowrap; opacity:0; transition:opacity .35s; }
+  #caption b { color:var(--orange); margin-right:14px; }
+  #live { position:absolute; right:80px; top:300px; width:420px; background:var(--panel); border:2px solid var(--line); border-radius:22px; padding:24px 26px; opacity:0; transition:opacity .6s; }
+  #live h3 { font-size:22px; letter-spacing:.5px; text-transform:uppercase; color:var(--muted); display:flex; align-items:center; gap:10px; margin-bottom:14px; }
+  .row { display:flex; justify-content:space-between; gap:12px; font-size:21px; padding:9px 0; border-top:1px solid var(--line); }
+  .row span:first-child { color:var(--muted); }
+  .row span:last-child { font-weight:700; text-align:right; }
+  .ok { color:var(--green); } .warn { color:#ffb547; }
+  #final { position:absolute; left:80px; bottom:60px; font-size:30px; font-weight:700; opacity:0; transition:opacity .6s; }
+  #final span { color:var(--orange); }
+  #hint { position:absolute; left:16px; bottom:10px; font-size:14px; color:#3a4766; }
+  @keyframes fadeUp { from { opacity:0; transform:translateY(16px);} to { opacity:1; transform:none; } }
+  @keyframes pulse { 0% { box-shadow:0 0 0 0 rgba(46,204,143,.7);} 70% { box-shadow:0 0 0 14px rgba(46,204,143,0);} 100% { box-shadow:0 0 0 0 rgba(46,204,143,0);} }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div class="bgGrid"></div>
+  <header>
+    <div>
+      <h1>PramanSetu <span>on AWS</span></h1>
+      <div class="sub">Live serverless architecture · every service below is running now</div>
+    </div>
+    <div class="region"><div class="dot"></div>Asia Pacific (Mumbai) · ap-south-1</div>
+  </header>
+
+  <svg id="wires" viewBox="0 0 1920 1080">
+    <defs>
+      <linearGradient id="flow" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="1920" y2="0"><stop offset="0" stop-color="#ff9900"/><stop offset="1" stop-color="#ff4f8b"/></linearGradient>
+    </defs>
+  </svg>
+
+  <!-- nodes: x,y = top-left -->
+  <div class="node" id="n-user" style="left:80px; top:430px">
+    <div class="ic" style="background:#334366"><svg viewBox="0 0 24 24"><circle cx="12" cy="7" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/></svg></div>
+    <div class="name">Seniors &amp; families</div><div class="role">phone, keypad call or laptop</div>
+  </div>
+  <div class="node" id="n-amplify" style="left:420px; top:430px">
+    <div class="ic" style="background:var(--pink)"><svg viewBox="0 0 24 24"><path d="M3 20 12 4l9 16H3z"/><path d="M8 20l4-7 4 7"/></svg></div>
+    <div class="name">AWS Amplify Hosting</div><div class="role">serves the React web app over HTTPS</div>
+  </div>
+  <div class="node" id="n-apigw" style="left:760px; top:430px">
+    <div class="ic" style="background:var(--purple)"><svg viewBox="0 0 24 24"><path d="M4 12h16"/><path d="M8 7 3 12l5 5"/><path d="M16 7l5 5-5 5"/></svg></div>
+    <div class="name">Amazon API Gateway</div><div class="role">HTTP API · the front door</div>
+  </div>
+  <div class="node" id="n-lambda" style="left:1100px; top:430px">
+    <div class="ic" style="background:var(--orange)"><svg viewBox="0 0 24 24"><path d="M6 20 11 10 8 4h4l8 16h-4l-5-10-3 10z"/></svg></div>
+    <div class="name">AWS Lambda</div><div class="role">priority, planner, routing, scam rules</div>
+  </div>
+  <div class="node" id="n-ddb" style="left:1100px; top:680px">
+    <div class="ic" style="background:var(--blue)"><svg viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg></div>
+    <div class="name">Amazon DynamoDB</div><div class="role" id="ddbRole">every pensioner case, stored safely</div>
+  </div>
+  <div class="node" id="n-polly" style="left:1100px; top:190px">
+    <div class="ic" style="background:var(--teal)"><svg viewBox="0 0 24 24"><path d="M4 10v4"/><path d="M8 7v10"/><path d="M12 4v16"/><path d="M16 7v10"/><path d="M20 10v4"/></svg></div>
+    <div class="name">Amazon Polly</div><div class="role">speaks to seniors in Hindi &amp; English</div>
+  </div>
+  <div class="node" id="n-sched" style="left:420px; top:680px">
+    <div class="ic" style="background:var(--pink)"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></div>
+    <div class="name">EventBridge Scheduler</div><div class="role">every day at 05:00 IST</div>
+  </div>
+  <div class="node" id="n-weather" style="left:760px; top:680px">
+    <div class="ic" style="background:var(--orange)"><svg viewBox="0 0 24 24"><path d="M7 18h10a4 4 0 0 0 0-8 6 6 0 0 0-11.6 1.5A3.3 3.3 0 0 0 7 18z"/></svg></div>
+    <div class="name">Weather Lambda</div><div class="role">cold-wave risk for 7 districts</div>
+  </div>
+  <div class="node pending" id="n-bedrock" style="left:760px; top:175px">
+    <div class="ic" style="background:#3b4663"><svg viewBox="0 0 24 24"><path d="M12 3l2.5 5.5L20 11l-5.5 2.5L12 19l-2.5-5.5L4 11l5.5-2.5z"/></svg></div>
+    <div class="name">Amazon Bedrock</div><div class="role">AI briefings (Nova Lite)</div><div class="tag">turns on after account verification</div>
+  </div>
+
+  <div id="live">
+    <h3><div class="dot"></div>Measured live from AWS</h3>
+    <div class="row"><span>Platform</span><span id="l-platform">…</span></div>
+    <div class="row"><span>Region</span><span id="l-region">…</span></div>
+    <div class="row"><span>Database</span><span id="l-db">…</span></div>
+    <div class="row"><span>Cases stored</span><span id="l-cases">…</span></div>
+    <div class="row"><span>Live weather</span><span id="l-weather">…</span></div>
+    <div class="row"><span>Voice</span><span id="l-voice">…</span></div>
+    <div class="row"><span>API round trip</span><span id="l-lat">…</span></div>
+  </div>
+
+  <div id="caption"></div>
+  <div id="hint">Press R to replay</div>
+</div>
+
+<script>
+const API = 'https://sx52y5pf9l.execute-api.ap-south-1.amazonaws.com';
+const stage = document.getElementById('stage');
+function fit(){ const s = Math.min(innerWidth/1920, innerHeight/1080); stage.style.transform = `translate(-50%,-50%) scale(${s})`; }
+addEventListener('resize', fit); fit();
+
+const C = id => { const e = document.getElementById(id); return { x: e.offsetLeft + e.offsetWidth/2, y: e.offsetTop + e.offsetHeight/2, w:e.offsetWidth, h:e.offsetHeight, el:e }; };
+const svg = document.getElementById('wires');
+const links = [['n-user','n-amplify'],['n-amplify','n-apigw'],['n-apigw','n-lambda'],['n-lambda','n-ddb'],
+               ['n-sched','n-weather'],['n-weather','n-ddb'],['n-lambda','n-polly'],['n-lambda','n-bedrock']];
+const paths = {};
+for (const [a,b] of links) {
+  const A=C(a), B=C(b); const p=document.createElementNS('http://www.w3.org/2000/svg','path');
+  let d;
+  if (a==='n-lambda' && b==='n-bedrock') d = `M${A.x-60},${A.y-A.h/2} C${A.x-60},${A.y-150} ${B.x+80},${B.y+120} ${B.x+60},${B.y+B.h/2}`;
+  else d = `M${A.x},${A.y} L${B.x},${B.y}`;
+  p.setAttribute('d', d); p.setAttribute('class','wire'); if (b==='n-bedrock') p.setAttribute('stroke-dasharray','10 10');
+  svg.appendChild(p); paths[a+'>'+b]=p;
+}
+const nodeIds = ['n-user','n-amplify','n-apigw','n-lambda','n-ddb','n-polly','n-sched','n-weather','n-bedrock'];
+const colors = {'n-amplify':'#ff4f8b','n-apigw':'#a166ff','n-lambda':'#ff9900','n-ddb':'#4d8dff','n-polly':'#1fc2c2','n-sched':'#ff4f8b','n-weather':'#ff9900','n-user':'#8fa0c2','n-bedrock':'#8fa0c2'};
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+function light(id, on=true){ const e=document.getElementById(id); e.classList.toggle('lit', on);
+  e.style.borderColor = on ? colors[id] : ''; e.style.boxShadow = on ? `0 0 40px 4px ${colors[id]}66` : ''; }
+function caption(n, text){ const c=document.getElementById('caption'); c.style.opacity=0;
+  setTimeout(()=>{ c.innerHTML = n ? `<b>${n}</b>${text}` : text; c.style.opacity=1; }, 250); }
+
+async function travel(a,b, ms=1100){
+  const p = paths[a+'>'+b]; p.classList.add('on');
+  const len = p.getTotalLength(); const dot = document.createElement('div'); dot.className='packet';
+  dot.style.background = colors[b] || '#fff'; stage.appendChild(dot);
+  const t0 = performance.now();
+  await new Promise(res => { function step(t){ const k=Math.min(1,(t-t0)/ms); const e=k<.5?2*k*k:1-Math.pow(-2*k+2,2)/2;
+      const pt=p.getPointAtLength(e*len); dot.style.left=pt.x+'px'; dot.style.top=pt.y+'px'; dot.style.opacity = k<.08? k/.08 : k>.92 ? (1-k)/.08 : 1;
+      if(k<1) requestAnimationFrame(step); else res(); } requestAnimationFrame(step); });
+  dot.remove(); light(b, true);
+}
+
+let live = {};
+async function loadLive(){
+  try {
+    await fetch(API + '/api/health').catch(()=>{});  // wake the Lambda first, then time a normal call
+    const t0 = performance.now(); const h = await (await fetch(API + '/api/health')).json(); const ms = Math.round(performance.now()-t0);
+    const c = await (await fetch(API + '/api/cases')).json();
+    live = { h, ms, cases: (c.cases||[]).length };
+  } catch(e) { live = { err: true }; }
+  const set = (id,v,cls) => { const e=document.getElementById(id); e.textContent=v; e.className=cls||''; };
+  if (live.err) { set('l-platform','unreachable','warn'); return; }
+  const h = live.h;
+  set('l-platform', h.platform==='aws-lambda' ? 'AWS Lambda' : h.platform, 'ok');
+  set('l-region', h.region || '-', 'ok');
+  set('l-db', h.store==='dynamodb' ? 'DynamoDB (durable)' : h.store, 'ok');
+  set('l-cases', String(live.cases), 'ok');
+  set('l-weather', `${h.weather.live}/${h.weather.total} districts`, h.weather.live ? 'ok' : 'warn');
+  set('l-voice', h.tts==='polly' ? 'Amazon Polly' : h.tts, 'ok');
+  set('l-lat', live.ms + ' ms', 'ok');
+  document.getElementById('ddbRole').textContent = `${live.cases} pensioner cases stored`;
+}
+
+let run = 0;
+async function play(){
+  const me = ++run;
+  document.querySelectorAll('.node').forEach(n=>{ n.classList.remove('show'); light(n.id,false); });
+  Object.values(paths).forEach(p=>p.classList.remove('on'));
+  ['live','caption'].forEach(id=>document.getElementById(id).style.opacity=0);
+  const livePromise = loadLive();
+  await sleep(700);
+  for (const id of nodeIds){ document.getElementById(id).classList.add('show'); await sleep(110); }
+  await sleep(500); if (me!==run) return;
+  document.getElementById('live').style.opacity = 1;
+  light('n-user');
+  caption('1', 'The web app loads from AWS Amplify Hosting');            await travel('n-user','n-amplify'); await sleep(1300); if (me!==run) return;
+  caption('2', 'Every request enters through Amazon API Gateway');       await travel('n-amplify','n-apigw'); await sleep(1300); if (me!==run) return;
+  caption('3', 'AWS Lambda runs the logic — no server to keep awake');   await travel('n-apigw','n-lambda'); await sleep(1300); if (me!==run) return;
+  await livePromise;
+  caption('4', 'Amazon DynamoDB stores every pensioner case');           await travel('n-lambda','n-ddb'); await sleep(1500); if (me!==run) return;
+  caption('5', 'EventBridge Scheduler refreshes cold-wave weather at 5 AM'); light('n-sched'); await travel('n-sched','n-weather', 900); await travel('n-weather','n-ddb', 900); await sleep(1200); if (me!==run) return;
+  caption('6', 'Amazon Polly speaks to seniors who cannot read a screen'); await travel('n-lambda','n-polly'); await sleep(1300); if (me!==run) return;
+  paths['n-lambda>n-bedrock'].classList.add('on');
+  caption('', 'All live in Mumbai · one AWS SAM template, deployed with <b style="margin:0">CloudFormation</b>');
+}
+if (location.search.includes('rec')) document.getElementById('hint').style.display='none';
+addEventListener('keydown', e => { if (e.key==='r' || e.key==='R') play(); });
+play();
+</script>
+</body>
+</html>
