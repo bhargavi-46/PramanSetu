@@ -1,0 +1,65 @@
+PRAMANSETU VIDEO: THE ONLY FLOW TO FOLLOW (2:56 total)
+
+ANIM = animated scene (make it in the animation tool)
+CLIP = ready screen recording from this folder (no sound; the narration plays over it)
+
+----------------------------------------------------------------
+PART 1: ANIMATION (0:00 - 0:30)
+----------------------------------------------------------------
+1) 0:00-0:14  ANIM  Dawn bank queue, fingerprint fails
+   "Six A.M., eight degrees, fog. An eighty-year-old pensioner has stood in a bank queue for two and a half hours, just to prove she's alive. One failed fingerprint scan, and she's told to come back tomorrow."
+
+2) 0:14-0:30  ANIM  The tools exist, the bridge is missing
+   "This isn't rare. Jeevan Pramaan gets over ninety-seven thousand YouTube searches a month. The tools exist: face authentication, and India Post Payments Bank doorstep visits. What's missing is triage, trust and coordination, in the senior's own language. That's Praman Setu."
+
+----------------------------------------------------------------
+PART 2: PROTOTYPE (0:30 - 1:30)
+----------------------------------------------------------------
+3) 0:30-0:44  CLIP  scene3-0m30s-keypad-call-14s.mp4
+   "No smartphone? Lakshmi Narayana calls Praman Saathi and answers in Telugu with the keypad. Her request lands in the Rescue Queue, and she gets an SMS with a four-digit safety code."
+
+4) 0:44-0:54  CLIP  scene4-0m44s-home-verify-10s.mp4
+   "Families use Home-Verify: four quick questions pick the safest route. Here, an I.P.P.B. doorstep visit, with what to keep ready."
+
+5) 0:54-1:10  CLIP  scene5-0m54s-rescue-queue-16s.mp4
+   "Every request gets a fair, explainable priority from three factors: need, time waited, and travel risk from live weather. Slide to a two-degree cold wave, and the most vulnerable jump to the top."
+
+6) 1:10-1:30  CLIP  scene6-1m10s-capacity-planner-20s.mp4
+   "But a district may have two hundred requests and only thirty doorstep visits a day. The Capacity Planner gives visits to those who need them most, offers everyone else a safe alternative, and escalates anyone who can't wait. Add three agents, and thirty visits become forty-eight."
+
+----------------------------------------------------------------
+PART 3: ANIMATION (1:30 - 1:44)
+----------------------------------------------------------------
+7) 1:30-1:44  ANIM  Trust Pass: name shows only when the code matches; Aadhaar/OTP/PIN blocked
+   "Every visit gets a Trust Pass. The postman must type the senior's safety code, and his screen shows her name only on a match. Aadhaar, O.T.P. and P.I.N. numbers are blocked everywhere in the app."
+
+----------------------------------------------------------------
+PART 4: PROTOTYPE (1:44 - 2:02)
+----------------------------------------------------------------
+8) 1:44-1:52  CLIP  scene8-1m44s-scam-check-telugu-8s.mp4
+   "Scam Check flags 'share your O.T.P.' messages and explains why, in Telugu or six other languages."
+
+9) 1:52-2:02  CLIP  scene9-1m52s-payment-step-10s.mp4
+   "And a case closes only when the pension office accepts the certificate and the payment is confirmed. Not before."
+
+----------------------------------------------------------------
+PART 5: ANIMATION + AWS (2:02 - 2:56)
+----------------------------------------------------------------
+10) 2:02-2:30  ANIM  AWS architecture diagram (Amplify LIVE -> API Gateway -> Lambda -> DynamoDB, EventBridge, Bedrock, Polly; "AWS SAM template")
+   "Under the hood: a React and Tailwind front end, live on A.W.S. Amplify Hosting in the Mumbai region. The back end is a Node.js A.W.S. Lambda function behind A.P.I. Gateway, with DynamoDB for cases, EventBridge Scheduler for a five A.M. weather refresh, Amazon Bedrock for A.I. briefings and Amazon Polly for the phone voice, all in one A.W.S. S.A.M. template."
+
+11) 2:30-2:35  CLIP  scene11-2m30s-aws-amplify-console-5s.mp4
+   "While our credits were being verified, the same code runs on Render with Gemini, and moves to Lambda with one command."
+
+12) 2:35-2:48  ANIM  Learning
+   "We learned to design for people who can't use apps, and to keep every number honest: nothing counts as done until the pension is paid."
+
+13) 2:48-2:56  ANIM  Closing, with the live link main.d3ldemri3r9v9c.amplifyapp.com
+   "Praman Setu. Because no senior should risk a winter morning just to prove they're alive. Thank you."
+
+----------------------------------------------------------------
+HOW TO BUILD IT
+----------------------------------------------------------------
+1. Make ONE animated video of the full 2:56 with the whole narration above. Where a CLIP goes, the animation only shows a plain laptop placeholder for that many seconds.
+2. In Clipchamp: animated video on the bottom track. Put each CLIP on the track above it, starting at its time. The clips are already the right length.
+3. Export 1080p, check it is under 3:00, upload to YouTube as Unlisted.
