@@ -2,6 +2,7 @@
 // the Lambda receives, so the exact production handler runs on your machine.
 import http from 'node:http';
 import { handler } from './src/handler.mjs';
+import { refreshDistricts } from './src/coldwave.mjs';
 
 const PORT = Number(process.env.PORT ?? 8787);
 
@@ -27,3 +28,14 @@ http
     console.log(`${req.method} ${url.pathname} -> ${r.statusCode}`);
   })
   .listen(PORT, () => console.log(`PramanSetu API on http://localhost:${PORT}`));
+
+// On AWS an EventBridge schedule refreshes the weather; on other hosts the server does it
+// itself: shortly after start, then every 3 hours, so the scores use live district weather.
+const refreshWeather = () =>
+  refreshDistricts()
+    .then((r) => console.log(`weather refresh: ${r.filter((x) => x.ok).length}/${r.length} districts live`))
+    .catch((e) => console.log('weather refresh failed:', e.message));
+if (process.env.WEATHER_AUTO !== 'off') {
+  setTimeout(refreshWeather, 5000);
+  setInterval(refreshWeather, 3 * 3600_000).unref();
+}

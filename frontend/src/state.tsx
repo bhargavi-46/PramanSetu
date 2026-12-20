@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 import { api, ApiError, setApiSession, type Batch, type Case, type District, type Health, type Role, type Stats } from './api';
 import { useI18n, type TKey } from './i18n';
 
-export type View = 'overview' | 'queue' | 'saathi' | 'routes' | 'home' | 'scam' | 'status';
+export type View = 'overview' | 'queue' | 'planner' | 'saathi' | 'routes' | 'home' | 'scam' | 'status';
 export type ToastKind = 'ok' | 'error' | 'info';
 export interface PendingVisit {
   caseId: string;

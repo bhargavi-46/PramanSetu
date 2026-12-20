@@ -108,7 +108,13 @@ export function TrackPage({ token }: { token: string }) {
                 })}
               </ol>
               {data.stages.at(-1)?.at && (
-                <div className="mt-3 flex items-center gap-2 rounded-xl bg-ok-soft p-3 text-[0.88rem] font-semibold text-ok"><BadgeCheck size={18} /> {t('tr.done')}</div>
+                <div className="mt-3 space-y-1.5">
+                  <div className="flex items-center gap-2 rounded-xl bg-ok-soft p-3 text-[0.88rem] font-semibold text-ok"><BadgeCheck size={18} /> {t('tr.done')}</div>
+                  <div className={cx('rounded-xl p-3 text-[0.86rem] font-semibold', data.payment === 'restored' ? 'bg-ok-soft text-ok' : data.payment === 'still_stopped' ? 'bg-crit-soft text-crit' : 'bg-ink/5 text-ink')}>
+                    {t('pay.label')}: {t(data.payment === 'restored' ? 'pay.restored' : data.payment === 'still_stopped' ? 'pay.still' : 'pay.pending')}
+                    {data.payment === 'still_stopped' && <span className="mt-0.5 block text-[0.78rem] font-medium">{t('pay.stillNext')}</span>}
+                  </div>
+                </div>
               )}
             </section>
 

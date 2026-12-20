@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { ArrowRight, BadgeCheck, CloudRain, Download, Fingerprint, Gauge, Handshake, HeartHandshake, Hourglass, IndianRupee, Landmark, Phone, Plane, RefreshCw, Route, ScanFace, Search, ShieldCheck, Snowflake, Sun, ThermometerSnowflake, Timer, TriangleAlert, Truck } from 'lucide-react';
+import { ArrowRight, BadgeCheck, CalendarCheck, CircleX, FileCheck2, Inbox, Users, UserRoundCheck, Scale, CloudRain, Download, Fingerprint, Gauge, Handshake, HeartHandshake, Hourglass, IndianRupee, Landmark, Phone, Plane, RefreshCw, Route, ScanFace, Search, ShieldCheck, Snowflake, Sun, ThermometerSnowflake, Timer, TriangleAlert, Truck } from 'lucide-react';
 import { api, type Hazard } from '../api';
 import { useI18n } from '../i18n';
 import { useApp } from '../state';
@@ -97,12 +97,13 @@ function BeforeAfter() {
   );
 }
 
-type Evidence = 'confirmed' | 'pending' | 'unresolved' | 'estimate' | 'live';
+type Evidence = 'confirmed' | 'pending' | 'unresolved' | 'estimate' | 'demo' | 'live';
 const EVIDENCE_CLS: Record<Evidence, string> = {
   confirmed: 'bg-ok-soft text-ok',
   pending: 'bg-saffron-soft text-saffron',
   unresolved: 'bg-crit-soft text-crit',
   estimate: 'bg-ink/5 text-muted',
+  demo: 'bg-weather-soft text-weather',
   live: 'bg-teal-soft text-teal',
 };
 
@@ -110,6 +111,28 @@ const EVIDENCE_CLS: Record<Evidence, string> = {
 export function EvidenceTag({ kind }: { kind: Exclude<Evidence, 'live'> }) {
   const { t } = useI18n();
   return <span className={cx('rounded-full px-2 py-0.5 text-[0.64rem] font-bold uppercase tracking-wide', EVIDENCE_CLS[kind])}>{t(`label.${kind}`)}</span>;
+}
+
+/** The judge's first question: IPPB already visits homes, so why PramanSetu? */
+function WhyNeeded() {
+  const { t } = useI18n();
+  return (
+    <Card className="grid gap-4 border-teal/25 bg-teal-soft/40 p-4 sm:p-5 md:grid-cols-[0.9fr_1.4fr]">
+      <div>
+        <div className="text-[0.72rem] font-bold uppercase tracking-wide text-teal">{t('why.kicker')}</div>
+        <h2 className="mt-1 text-xl leading-snug">{t('why.q')}</h2>
+      </div>
+      <div className="space-y-2 text-[0.92rem]">
+        <p>{t('why.a')}</p>
+        <ul className="grid gap-1.5 sm:grid-cols-2">
+          {(['why.1', 'why.2', 'why.3', 'why.4'] as const).map((k) => (
+            <li key={k} className="flex gap-2 text-[0.86rem]"><BadgeCheck size={16} className="mt-0.5 shrink-0 text-teal" />{t(k)}</li>
+          ))}
+        </ul>
+        <p className="text-[0.78rem] text-muted">{t('why.not')}</p>
+      </div>
+    </Card>
+  );
 }
 
 const HOW = [
@@ -227,8 +250,8 @@ export function Overview() {
             <Button size="lg" variant="saffron" onClick={guide.startTour}>
               <Plane size={19} /> {t('ov.demo')}
             </Button>
-            <Button size="lg" variant="outline" onClick={() => go('queue')}>
-              {t('ov.openQueue')} <ArrowRight size={17} />
+            <Button size="lg" variant="outline" onClick={() => go('planner')}>
+              <Scale size={17} /> {t('ov.openPlanner')}
             </Button>
           </div>
           <div className="flex flex-wrap items-center gap-1.5 pt-1 text-[0.76rem]">
@@ -245,6 +268,8 @@ export function Overview() {
           <div className="mt-1.5 text-center text-[0.74rem] text-muted">{t('ov.drag')}</div>
         </div>
       </section>
+
+      <WhyNeeded />
 
       <HowItWorks />
 
@@ -266,13 +291,19 @@ export function Overview() {
         >
           {t('ov.pulse')}
         </SectionTitle>
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
-          <Kpi icon={TriangleAlert} tone="bg-crit-soft text-crit" label={t('kpi.critical')} value={stats?.critical ?? 0} />
-          <Kpi icon={BadgeCheck} tone="bg-ok-soft text-ok" label={t('kpi.restored')} value={stats?.pensionsRestored ?? 0} evidence="confirmed" />
-          <Kpi icon={Landmark} tone="bg-saffron-soft text-saffron" label={t('kpi.pending')} value={stats?.acceptancePending ?? 0} evidence="pending" />
+        <div data-saathi="dashboard" className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
+          <Kpi icon={Inbox} tone="bg-teal-soft text-teal" label={t('kpi.requests')} value={stats?.requests ?? 0} />
+          <Kpi icon={Users} tone="bg-saffron-soft text-saffron" label={t('kpi.waiting')} value={stats?.waiting ?? 0} />
+          <Kpi icon={UserRoundCheck} tone="bg-weather-soft text-weather" label={t('kpi.agents')} value={Object.values(DEMO_ROSTER).reduce((a, b) => a + b, 0)} evidence="demo" />
+          <Kpi icon={CalendarCheck} tone="bg-teal-soft text-teal" label={t('kpi.appointments')} value={stats?.appointments ?? 0} />
           <Kpi icon={Hourglass} tone="bg-crit-soft text-crit" label={t('kpi.overdue', { h: ESCALATE_AFTER_H })} value={stats?.overdue ?? 0} evidence="unresolved" />
-          <Kpi icon={Timer} tone="bg-teal-soft text-teal" label={t('kpi.hours')} value={avoided * QUEUE_HOURS} digits={1} suffix="h" evidence="estimate" />
+          <Kpi icon={FileCheck2} tone="bg-saffron-soft text-saffron" label={t('kpi.generated')} value={stats?.certificatesSubmitted ?? 0} evidence="pending" />
+          <Kpi icon={BadgeCheck} tone="bg-ok-soft text-ok" label={t('kpi.accepted')} value={stats?.certificatesAccepted ?? 0} evidence="confirmed" />
+          <Kpi icon={Landmark} tone="bg-ok-soft text-ok" label={t('kpi.restored')} value={stats?.pensionsRestored ?? 0} evidence="confirmed" />
+          <Kpi icon={CircleX} tone="bg-crit-soft text-crit" label={t('kpi.failedVisits')} value={stats?.missedVisits ?? 0} />
+          <Kpi icon={Timer} tone="bg-ink/5 text-muted" label={t('kpi.hours')} value={avoided * QUEUE_HOURS} digits={1} suffix="h" evidence="estimate" />
         </div>
+        <p className="mt-2 text-[0.74rem] text-muted">{t('ov.fictional')}</p>
         <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-7">
           {districts.map((d) => {
             const h = headline(d);

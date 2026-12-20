@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { ArrowLeft, ArrowRight, CheckCircle2, HeartHandshake, MessageCircle, RotateCcw, Sparkles } from 'lucide-react';
-import { api, isAiBriefing, type Biometric, type Briefing, type Channel, type Mobility, type PhoneType, type Score } from '../api';
+import { api, isAiBriefing, type Biometric, type Briefing, type Channel, type Mobility, type PensionStatus, type PhoneType, type Score } from '../api';
 import { useI18n } from '../i18n';
 import { useApp } from '../state';
 import { DISTRICT_IDS, DISTRICT_PINS } from '../data/callers';
@@ -37,6 +37,7 @@ export function HomeVerify() {
     district: 'hyderabad',
     livingAlone: false,
     widow: false,
+    pensionStatus: 'stopped' as PensionStatus,
   });
   const [res, setRes] = useState<{ recommendation: Rec; score: Score; briefing: Briefing } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -46,7 +47,7 @@ export function HomeVerify() {
 
   const check = async () => {
     setBusy(true);
-    const r = await run(() => api<{ recommendation: Rec; score: Score; briefing: Briefing }>('/api/homecheck', { method: 'POST', json: { ...f, pensionStopped: true, ai: health?.ai !== undefined && health.ai !== 'template', lang } }));
+    const r = await run(() => api<{ recommendation: Rec; score: Score; briefing: Briefing }>('/api/homecheck', { method: 'POST', json: { ...f, ai: health?.ai !== undefined && health.ai !== 'template', lang } }));
     setBusy(false);
     if (r) setRes(r);
   };
@@ -59,7 +60,7 @@ export function HomeVerify() {
   const askHelp = async () => {
     if (role === 'agent') return requestRole('volunteer');
     const r = await run(
-      () => api('/api/cases', { method: 'POST', json: { ...f, name: f.name.trim() || t('hv.yourParent'), wardPin: DISTRICT_PINS[f.district][0], lang, pensionStopped: true, consentConfirmed: consent } }),
+      () => api('/api/cases', { method: 'POST', json: { ...f, name: f.name.trim() || t('hv.yourParent'), wardPin: DISTRICT_PINS[f.district][0], lang, consentConfirmed: consent } }),
       t('hv.asked'),
     );
     if (r) setAsked(true);
@@ -90,11 +91,21 @@ export function HomeVerify() {
                 <span className="text-[0.78rem] font-semibold text-muted">{t('hv.step', { n: step })}</span>
               </div>
               <h2 className="text-2xl">{t(`hv.q${step}` as 'hv.q1')}</h2>
-              {step === 1 && <Choice value={f.phoneType} options={['own', 'family', 'keypad']} prefix="phone" onChange={(v) => set('phoneType', v)} />}
+              {step === 1 && <Choice value={f.phoneType} options={['own', 'family', 'keypad', 'none']} prefix="phone" onChange={(v) => set('phoneType', v)} />}
               {step === 2 && <Choice value={f.biometricStatus} options={['worked', 'failed', 'not_tried', 'face_failed']} prefix="bio" onChange={(v) => set('biometricStatus', v)} />}
               {step === 3 && <Choice value={f.mobility} options={['can_travel', 'with_help', 'housebound']} prefix="mob" onChange={(v) => set('mobility', v)} />}
               {step === 4 && (
                 <div className="space-y-4">
+                  <div>
+                    <div className="mb-1.5 text-[0.9rem] font-semibold">{t('hv.pension')}</div>
+                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                      {(['active', 'delayed', 'stopped', 'unknown'] as PensionStatus[]).map((o) => (
+                        <button key={o} type="button" onClick={() => set('pensionStatus', o)} aria-pressed={f.pensionStatus === o} className={cx('rounded-xl border-2 px-3 py-2.5 text-left text-[0.9rem] font-semibold transition', f.pensionStatus === o ? 'border-teal bg-teal-soft text-teal' : 'border-line bg-card hover:border-line-strong')}>
+                          {t(`ps.${o}`)}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                   <div className="grid gap-3 sm:grid-cols-3">
                     <Field label={`${t('hv.name')} (${t('common.optional')})`} hint={<PrivacyHint text={f.name} />}>
                       <input className={inputCls} maxLength={40} value={f.name} onChange={(e) => set('name', e.target.value)} />
@@ -133,6 +144,10 @@ export function HomeVerify() {
               </div>
               <div className="grid gap-5 p-5 md:grid-cols-2">
                 <div>
+                  <p className="mb-3 rounded-xl bg-saffron-soft/60 p-3 text-[0.86rem] text-ink">
+                    <span className="font-semibold">{t(`ps.${f.pensionStatus}`)}.</span> {t(`ps.${f.pensionStatus}.note`)}
+                    {f.pensionStatus !== 'active' && <span className="mt-1 block text-[0.8rem] text-muted">{t('ps.other')}</span>}
+                  </p>
                   <ul className="space-y-1.5 text-[0.9rem]">
                     {res.recommendation.reasons.map((r) => <li key={r} className="flex gap-2"><CheckCircle2 size={16} className="mt-0.5 shrink-0 text-teal" />{tx(`reason.${r}`)}</li>)}
                   </ul>

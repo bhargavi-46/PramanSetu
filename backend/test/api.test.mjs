@@ -40,13 +40,22 @@ test('weather risk: cold in the North, heat and heavy rain in the South', () => 
 
 test('score explains every point with a key and caps at 100', () => {
   const s = scoreCase(
-    { age: 92, livingAlone: true, widow: true, biometricStatus: 'failed', phoneType: 'keypad', mobility: 'housebound', pensionStoppedOn: '2000-01-01' },
+    { age: 92, livingAlone: true, widow: true, biometricStatus: 'failed', phoneType: 'keypad', mobility: 'housebound', pensionStoppedOn: '2000-01-01', history: [{ event: 'missed' }, { event: 'missed' }] },
     { minTempC: 3, maxTempC: 15 },
   );
   assert.equal(s.total, 100);
   assert.equal(s.band, 'critical');
   assert.ok(s.parts.every((p) => p.pts > 0 && p.key));
   assert.ok(s.parts.some((p) => p.key === 'cold' && p.v === 3));
+  assert.ok(s.parts.every((p) => ['need', 'time', 'travel'].includes(p.f)));
+  assert.equal(s.factors.travel, 25);
+});
+
+test('mobility outweighs age: housebound 65 ranks above an 85-year-old with family help', () => {
+  const d = { minTempC: 12, maxTempC: 25 };
+  const young = scoreCase({ age: 65, mobility: 'housebound', phoneType: 'keypad', biometricStatus: 'not_tried' }, d);
+  const old = scoreCase({ age: 85, mobility: 'can_travel', phoneType: 'family', biometricStatus: 'worked' }, d);
+  assert.ok(young.total > old.total, `${young.total} vs ${old.total}`);
 });
 
 test('channel: housebound -> doorstep, smartphone -> face auth, otherwise midday slot', () => {
@@ -206,9 +215,10 @@ test('ivr call returns the caller SMS safety code', async () => {
   assert.match(r.body.smsCode, /^\d{4}$/);
 });
 
-test('lifecycle: a certificate counts as restored only after the pension office accepts it', async () => {
+test('lifecycle: generated, accepted and payment restored are separate steps', async () => {
   const list = (await call('GET', '/api/cases')).body;
   const before = list.stats.pensionsRestored;
+  const acc0 = list.stats.certificatesAccepted;
   const c = list.cases.find((x) => x.assignedChannel === 'pending');
   await call('PATCH', `/api/cases/${c.id}`, { action: 'assign', channel: 'face' });
   const early = await call('PATCH', `/api/cases/${c.id}`, { action: 'outcome', result: 'accepted' });
@@ -218,6 +228,11 @@ test('lifecycle: a certificate counts as restored only after the pension office 
   assert.equal((await call('GET', '/api/cases')).body.stats.pensionsRestored, before, 'generated is not restored');
   const ok = await call('PATCH', `/api/cases/${c.id}`, { action: 'outcome', result: 'accepted' });
   assert.equal(ok.body.case.certificate, 'accepted');
+  const mid = (await call('GET', '/api/cases')).body.stats;
+  assert.equal(mid.certificatesAccepted, acc0 + 1);
+  assert.equal(mid.pensionsRestored, before, 'accepted is not yet paid');
+  const paid = await call('PATCH', `/api/cases/${c.id}`, { action: 'payment', status: 'restored' });
+  assert.equal(paid.body.case.payment.status, 'restored');
   assert.equal((await call('GET', '/api/cases')).body.stats.pensionsRestored, before + 1);
   const agent = await call('PATCH', `/api/cases/${c.id}`, { action: 'outcome', result: 'rejected' }, 'agent');
   assert.equal(agent.status, 403);
@@ -298,4 +313,22 @@ test('metrics: first-attempt rate, fallback rate and hours to acceptance come fr
   assert.equal(typeof s.firstAttemptRate, 'number');
   assert.ok(s.fallbackOf >= s.fallbackSaved);
   assert.ok(s.avgHoursToAccepted > 0);
+});
+
+test('planner: 200 requests, 30 visits, everyone gets a decision with reasons', async () => {
+  const r = await call('POST', '/api/planner', { district: 'lucknow', agents: 5, perAgent: 6, requests: 200 });
+  assert.equal(r.status, 200);
+  const p = r.body;
+  assert.equal(p.simulated, true);
+  assert.equal(p.people.length, 200);
+  assert.equal(p.summary.allocated, Math.min(30, p.summary.needDoorstep));
+  assert.equal(p.rounds.reduce((s, x) => s + x.visits, 0), p.summary.allocated);
+  assert.ok(p.people.every((x) => ['allocated', 'alternative', 'waiting', 'escalated'].includes(x.decision)));
+  assert.ok(p.people.filter((x) => x.decision === 'alternative').every((x) => x.need !== 'doorstep'));
+  // Nobody left waiting outranks someone who got a visit.
+  const lowestIn = Math.min(...p.people.filter((x) => x.decision === 'allocated').map((x) => x.score.total));
+  assert.ok(p.people.filter((x) => ['waiting', 'escalated'].includes(x.decision)).every((x) => x.score.total <= lowestIn));
+  assert.ok(p.people.filter((x) => x.decision === 'escalated').every((x) => x.escalation));
+  const more = (await call('POST', '/api/planner', { district: 'lucknow', agents: 8, perAgent: 6, requests: 200 })).body;
+  assert.ok(more.summary.allocated >= p.summary.allocated);
 });

@@ -35,7 +35,21 @@ function extractJson(text) {
   return JSON.parse(text.slice(a, b + 1));
 }
 
+// Short answers do not need the model's "thinking" step, which made calls time out on Render.
+// If a model refuses the setting, retry once without it and remember.
+let thinkingOff = true;
 async function gemini(system, user, maxTokens) {
+  try {
+    return await geminiCall(system, user, maxTokens, thinkingOff);
+  } catch (e) {
+    if (thinkingOff && /thinking/i.test(String(e.message))) {
+      thinkingOff = false;
+      return geminiCall(system, user, maxTokens, false);
+    }
+    throw e;
+  }
+}
+async function geminiCall(system, user, maxTokens, noThinking) {
   const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(GEMINI_MODEL)}:generateContent`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-goog-api-key': GEMINI_KEY },
@@ -43,7 +57,12 @@ async function gemini(system, user, maxTokens) {
       systemInstruction: { parts: [{ text: system }] },
       contents: [{ role: 'user', parts: [{ text: user }] }],
       // thinking models spend part of the budget before answering
-      generationConfig: { temperature: 0.2, maxOutputTokens: maxTokens + 2048, responseMimeType: 'application/json' },
+      generationConfig: {
+        temperature: 0.2,
+        maxOutputTokens: noThinking ? maxTokens + 256 : maxTokens + 2048,
+        responseMimeType: 'application/json',
+        ...(noThinking ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
+      },
     }),
     signal: AbortSignal.timeout(25000),
   });

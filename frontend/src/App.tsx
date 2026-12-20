@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Activity, Contrast, Home, Languages, LayoutDashboard, ListOrdered, Lock, MapPinned, Phone, Plane, RefreshCw, Settings2, ShieldAlert, UserPlus } from 'lucide-react';
+import { Activity, Contrast, Home, Languages, LayoutDashboard, ListOrdered, Lock, MapPinned, Phone, Plane, RefreshCw, Scale, Settings2, ShieldAlert, UserPlus } from 'lucide-react';
 import type { Role } from './api';
 import { LANGS, useI18n, type Lang, type TKey } from './i18n';
 import { useApp, type View } from './state';
@@ -17,6 +17,7 @@ import { PramanSaathi } from './views/PramanSaathi';
 import { HomeVerify } from './views/HomeVerify';
 import { LiveStatus } from './views/LiveStatus';
 import { ScamCheck } from './views/ScamCheck';
+import { Planner } from './views/Planner';
 
 // Leaflet is only loaded when the map is opened.
 const DoorstepRoutes = lazy(() => import('./views/DoorstepRoutes'));
@@ -24,6 +25,7 @@ const DoorstepRoutes = lazy(() => import('./views/DoorstepRoutes'));
 const NAV: { id: View; icon: typeof Home; label: TKey }[] = [
   { id: 'overview', icon: LayoutDashboard, label: 'nav.overview' },
   { id: 'queue', icon: ListOrdered, label: 'nav.queue' },
+  { id: 'planner', icon: Scale, label: 'nav.planner' },
   { id: 'saathi', icon: Phone, label: 'nav.saathi' },
   { id: 'routes', icon: MapPinned, label: 'nav.routes' },
   { id: 'home', icon: Home, label: 'nav.home' },
@@ -232,6 +234,8 @@ export default function App() {
         return <HomeVerify />;
       case 'scam':
         return <ScamCheck />;
+      case 'planner':
+        return <Planner />;
       case 'status':
         return <LiveStatus />;
     }
@@ -251,7 +255,7 @@ export default function App() {
                   key={n.id}
                   onClick={() => app.go(n.id)}
                   aria-current={active ? 'page' : undefined}
-                  className={cx('relative flex h-16 max-w-[8.5rem] items-center justify-center px-2.5 text-center text-[0.84rem] font-semibold leading-tight transition xl:text-[0.9rem]', active ? 'text-teal' : 'text-ink/80 hover:text-ink')}
+                  className={cx('relative flex h-16 max-w-[7.5rem] items-center justify-center px-2 text-center xl:max-w-[8.5rem] xl:px-2.5 text-[0.84rem] font-semibold leading-tight transition xl:text-[0.9rem]', active ? 'text-teal' : 'text-ink/80 hover:text-ink')}
                 >
                   {active && <motion.span layoutId="nav-active" className="absolute inset-x-2 bottom-0 h-[3px] rounded-full bg-teal" transition={{ type: 'spring', stiffness: 420, damping: 34 }} />}
                   {t(n.label)}
@@ -317,7 +321,7 @@ export default function App() {
       </footer>
 
       {/* mobile bottom tab bar */}
-      <nav className="fixed inset-x-0 bottom-0 z-[600] grid grid-cols-7 border-t border-line bg-card/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden">
+      <nav className="fixed inset-x-0 bottom-0 z-[600] grid grid-cols-8 border-t border-line bg-card/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden">
         {MOBILE_NAV.map((n) => (
           <button key={n.id} onClick={() => app.go(n.id)} aria-current={app.view === n.id ? 'page' : undefined} className={cx('flex flex-col items-center gap-0.5 px-0.5 py-2 text-[0.62rem] font-semibold', app.view === n.id ? 'text-teal' : 'text-muted')}>
             <n.icon size={20} />

@@ -5,6 +5,7 @@ import { scoreCase, recommendChannel, weatherRisk } from './scoring.mjs';
 import { aiBriefing, aiMode, aiModel, aiStats, parseIntake } from './triage.mjs';
 import { buildBatches } from './batches.mjs';
 import { refreshDistricts } from './coldwave.mjs';
+import { planDistrict } from './planner.mjs';
 import { scamCheck } from './scam.mjs';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { synthesize, transcribe, ttsMode, ttsLangs, ttsModel, ttsSpeaker, ttsGuideSpeaker, sttMode, voiceStats } from './tts.mjs';
@@ -27,6 +28,7 @@ const CAN = {
   assign: ['coordinator'],
   confirm: ['coordinator'],
   outcome: ['coordinator'],
+  payment: ['coordinator'],
   review: ['coordinator'],
   cancelVisit: ['coordinator'],
   claimBatch: ['agent'],
@@ -143,6 +145,7 @@ function familyView(c, district) {
     rejected: c.certificate === 'rejected',
     stages,
     coldWave: cold ? { minTempC: district.minTempC, source: district.source, updatedAt: district.updatedAt ?? null } : null,
+    payment: c.payment?.status ?? null,
     wellness: c.wellness?.status === 'open' ? 'open' : c.wellness?.status === 'resolved' ? 'resolved' : null,
   };
 }
@@ -162,7 +165,13 @@ function stats(cases) {
     faceAuth: cases.filter((c) => c.assignedChannel === 'face').length,
     midday: cases.filter((c) => c.assignedChannel === 'midday').length,
     awaitingTriage: cases.filter((c) => c.assignedChannel === 'pending').length,
-    pensionsRestored: cases.filter((c) => c.certificate === 'accepted').length,
+    certificatesAccepted: cases.filter((c) => c.certificate === 'accepted').length,
+    // Payment is tracked apart from the certificate: only a confirmed credit counts as restored.
+    pensionsRestored: cases.filter((c) => c.payment?.status === 'restored').length,
+    paymentPending: cases.filter((c) => c.certificate === 'accepted' && c.payment?.status !== 'restored').length,
+    requests: cases.length,
+    waiting: cases.filter((c) => c.status !== 'verified').length,
+    appointments: cases.filter((c) => c.assignedChannel === 'doorstep' && c.status === 'scheduled').length,
     ...outcomeMetrics(cases),
     avgResponseMin: assignedTimes.length ? Math.round(assignedTimes.reduce((a, b) => a + b, 0) / assignedTimes.length / 60000) : null,
   };
@@ -195,6 +204,11 @@ function outcomeMetrics(cases) {
 export const ESCALATE_AFTER_H = 48;
 const overdue = (c, now = Date.now()) =>
   c.assignedChannel === 'doorstep' && c.status === 'dispatched' && !c.batchId && c.assignedAt && now - Date.parse(c.assignedAt) > ESCALATE_AFTER_H * 3600_000;
+
+const PHONES = ['keypad', 'own', 'family', 'none'];
+const PENSION = ['active', 'delayed', 'stopped', 'unknown'];
+// Older clients send pensionStopped: true/false; newer ones say exactly what is happening.
+const pensionStatusOf = (b) => oneOf(b.pensionStatus, PENSION, b.pensionStopped === false ? 'active' : b.pensionStopped ? 'stopped' : 'unknown');
 
 const REVIEW_REASONS = ['field_report', 'medical', 'family_help', 'already_done', 'duplicate', 'other'];
 const OUTCOMES = ['accepted', 'rejected'];
@@ -286,11 +300,12 @@ async function createCase(body, ctx, intakeChannel) {
     category: oneOf(body.category, ['family', 'super', 'state', 'central', 'epfo'], body.widow ? 'family' : age >= 80 ? 'super' : 'state'),
     widow: !!body.widow,
     livingAlone: !!body.livingAlone,
-    phoneType: oneOf(body.phoneType, ['keypad', 'own', 'family'], 'keypad'),
+    phoneType: oneOf(body.phoneType, PHONES, 'keypad'),
     biometricStatus: oneOf(body.biometricStatus, ['failed', 'not_tried', 'worked', 'face_failed'], 'not_tried'),
     mobility: oneOf(body.mobility, ['housebound', 'with_help', 'can_travel'], 'with_help'),
     schemeRequiresNonRemarriage: !!body.widow,
-    pensionStoppedOn: body.pensionStopped === false ? null : DEC1,
+    pensionStatus: pensionStatusOf(body),
+    pensionStoppedOn: ['stopped', 'delayed'].includes(pensionStatusOf(body)) ? DEC1 : null,
     intakeChannel,
     status: 'new',
     assignedChannel: 'pending',
@@ -417,6 +432,16 @@ async function route(method, path, body, query, ctx) {
           if (c.assignedChannel === 'doorstep') c.safetyCode = safetyCode();
         }
         log(c, ctx, result);
+        break;
+      }
+      // Pension payment, tracked apart from the certificate: recorded when the bank shows the credit.
+      case 'payment': {
+        need(ctx, 'payment');
+        if (c.certificate !== 'accepted') throw new HttpError(409, 'NOT_ACCEPTED', 'The certificate must be accepted before the payment can be confirmed.');
+        const st = oneOf(body.status, ['restored', 'still_stopped'], null);
+        if (!st) throw new HttpError(400, 'VALIDATION', 'Choose restored or still stopped.');
+        c.payment = { status: st, at: new Date().toISOString() };
+        log(c, ctx, st === 'restored' ? 'payment_restored' : 'payment_still_stopped');
         break;
       }
       // Coordinator review: raise or lower the rank with a recorded reason (audited).
@@ -606,14 +631,15 @@ async function route(method, path, body, query, ctx) {
     const profile = {
       name: String(body.name || '').slice(0, 40),
       age: Number(body.age) || 80,
-      phoneType: oneOf(body.phoneType, ['keypad', 'own', 'family'], 'keypad'),
+      phoneType: oneOf(body.phoneType, PHONES, 'keypad'),
       biometricStatus: oneOf(body.biometricStatus, ['failed', 'not_tried', 'worked', 'face_failed'], 'not_tried'),
       mobility: oneOf(body.mobility, ['housebound', 'with_help', 'can_travel'], 'with_help'),
       livingAlone: !!body.livingAlone,
       widow: !!body.widow,
       schemeRequiresNonRemarriage: !!body.widow,
       category: body.widow ? 'family' : 'state',
-      pensionStoppedOn: body.pensionStopped ? DEC1 : null,
+      pensionStatus: pensionStatusOf(body),
+      pensionStoppedOn: ['stopped', 'delayed'].includes(pensionStatusOf(body)) ? DEC1 : null,
       district: oneOf(body.district, DISTRICT_IDS, 'lucknow'),
       notes: '',
     };
@@ -624,6 +650,14 @@ async function route(method, path, body, query, ctx) {
     const score = scoreCase(profile, d);
     const briefing = body.ai ? await aiBriefing(profile, rec, score, profile.district, oneOf(body.lang, LANGS, ctx.lang)) : { source: 'template' };
     return json(200, { recommendation: rec, score, briefing });
+  }
+
+  // ----- district capacity planner (simulated district, fictional seniors, nothing stored) -----
+  if (method === 'POST' && path === '/api/planner') {
+    const clamp = (v, lo, hi, d) => (Number.isFinite(Number(v)) ? Math.max(lo, Math.min(hi, Math.round(Number(v)))) : d);
+    const districts = await store.listDistricts();
+    const d = districts.find((x) => x.id === oneOf(body.district, DISTRICT_IDS, 'lucknow'));
+    return json(200, planDistrict({ district: d, agents: clamp(body.agents, 1, 12, 5), perAgent: clamp(body.perAgent, 1, 10, 6), requests: clamp(body.requests, 20, 400, 200) }));
   }
 
   // ----- weather + demo controls -----

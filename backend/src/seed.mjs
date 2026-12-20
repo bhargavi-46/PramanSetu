@@ -10,7 +10,7 @@
 //   status:          new | guidance | dispatched | scheduled | verified
 //   intakeChannel:   volunteer | ivr | voice | caregiver
 
-export const SEED_VERSION = 4;
+export const SEED_VERSION = 5;
 
 // hub = the head post office the IPPB postman starts the afternoon round from.
 // Weather values are typical mid-December numbers, replaced by live Open-Meteo data.
@@ -59,7 +59,7 @@ const people = [
   ['Harbans Singh', 84, 'lucknow', '226010', 'state', 'hi', { phoneType: 'family', biometricStatus: 'failed', mobility: 'with_help', intakeChannel: 'caregiver', assignedChannel: 'face', status: 'guidance' }],
   ['Ram Prasad Verma', 91, 'kanpur', '208001', 'super', 'hi', { phoneType: 'keypad', biometricStatus: 'failed', mobility: 'housebound', intakeChannel: 'volunteer', ...DOOR }],
   ['Gomti Yadav', 81, 'kanpur', '208012', 'family', 'hi', { widow: true, livingAlone: true, phoneType: 'keypad', biometricStatus: 'not_tried', mobility: 'with_help', intakeChannel: 'ivr' }],
-  ['Mohan Lal Gupta', 73, 'kanpur', '208001', 'state', 'hi', { phoneType: 'own', biometricStatus: 'worked', mobility: 'can_travel', intakeChannel: 'caregiver', assignedChannel: 'midday', status: 'verified', certificate: 'accepted', pensionStoppedOn: null }],
+  ['Mohan Lal Gupta', 73, 'kanpur', '208001', 'state', 'hi', { phoneType: 'own', biometricStatus: 'worked', mobility: 'can_travel', intakeChannel: 'caregiver', assignedChannel: 'midday', status: 'verified', certificate: 'accepted', paid: true, pensionStoppedOn: null }],
   ['Parvati Kumari', 88, 'patna', '800020', 'super', 'hi', { widow: true, livingAlone: true, phoneType: 'keypad', biometricStatus: 'failed', mobility: 'housebound', intakeChannel: 'volunteer', ...DOOR }],
   ['Bhola Nath Sinha', 78, 'patna', '800001', 'epfo', 'hi', { phoneType: 'keypad', biometricStatus: 'failed', mobility: 'with_help', intakeChannel: 'volunteer' }],
   ['Shanti Bai', 79, 'patna', '800001', 'family', 'hi', { widow: true, livingAlone: true, phoneType: 'keypad', biometricStatus: 'not_tried', mobility: 'with_help', intakeChannel: 'ivr' }],
@@ -167,7 +167,12 @@ export function seedCases(now = Date.now()) {
       if (c.certificate === 'accepted') {
         c.acceptedAt = new Date(Math.min(now - 60_000, Date.parse(c.verifiedAt) + 2 * 3600_000)).toISOString();
         c.history.push({ at: c.acceptedAt, role: 'coordinator', lang: 'en', event: 'accepted' });
+        if (c.paid) {
+          c.payment = { status: 'restored', at: new Date(Math.min(now - 30_000, Date.parse(c.acceptedAt) + 3600_000)).toISOString() };
+          c.history.push({ at: c.payment.at, role: 'coordinator', lang: 'en', event: 'payment_restored' });
+        }
       }
+      delete c.paid;
     }
     return c;
   });

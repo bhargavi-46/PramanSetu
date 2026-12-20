@@ -5,22 +5,27 @@ export type Channel = 'pending' | 'doorstep' | 'face' | 'midday';
 export type Status = 'new' | 'guidance' | 'dispatched' | 'scheduled' | 'verified';
 export type Band = 'critical' | 'high' | 'routine';
 export type Hazard = 'cold' | 'heat' | 'rain' | 'calm';
-export type PhoneType = 'keypad' | 'own' | 'family';
+export type PhoneType = 'keypad' | 'own' | 'family' | 'none';
+export type PensionStatus = 'active' | 'delayed' | 'stopped' | 'unknown';
+export type Factor = 'need' | 'time' | 'travel';
 export type Biometric = 'failed' | 'not_tried' | 'worked' | 'face_failed';
 export type Mobility = 'housebound' | 'with_help' | 'can_travel';
 export type Category = 'family' | 'super' | 'state' | 'central' | 'epfo';
 export type LatLon = [number, number];
 
 export interface ScorePart {
-  key: 'cold' | 'heat' | 'rain' | 'age' | 'fp_failed' | 'not_tried' | 'housebound' | 'alone' | 'widow' | 'keypad' | 'days' | 'review';
+  key: 'cold' | 'heat' | 'rain' | 'age' | 'fp_failed' | 'not_tried' | 'housebound' | 'with_help' | 'alone' | 'widow' | 'keypad' | 'no_phone' | 'days' | 'waiting' | 'failed_visits' | 'deadline' | 'review';
   pts: number;
   v?: number;
+  /** which of the three factors this point belongs to */
+  f?: Factor;
 }
 
 export interface Score {
   total: number;
   band: Band;
   parts: ScorePart[];
+  factors?: Record<Factor, number>;
   weatherPts: number;
   daysWithoutPension: number;
   review?: { delta: number; reason: ReviewReason } | null;
@@ -76,6 +81,8 @@ export interface Case {
   trackToken?: string;
   /** winter wellness check at the door; "open" means a volunteer/ASHA referral is waiting */
   wellness?: Wellness;
+  pensionStatus?: PensionStatus;
+  payment?: { status: 'restored' | 'still_stopped'; at: string };
   history: AuditEntry[];
   score: Score;
   recommendation: { channel: Exclude<Channel, 'pending'>; reasons: string[] };
@@ -105,6 +112,11 @@ export interface Stats {
   midday: number;
   awaitingTriage: number;
   pensionsRestored: number;
+  certificatesAccepted: number;
+  paymentPending: number;
+  requests: number;
+  waiting: number;
+  appointments: number;
   certificatesSubmitted: number;
   acceptancePending: number;
   rejected: number;
@@ -128,6 +140,52 @@ export interface Wellness {
   at: string;
   resolvedAt?: string;
   resolvedNote?: string;
+}
+
+export type PlanDecision = 'allocated' | 'alternative' | 'waiting' | 'escalated';
+export interface PlanPerson {
+  id: string;
+  rank: number;
+  age: number;
+  mobility: Mobility;
+  phoneType: PhoneType;
+  biometricStatus: Biometric;
+  livingAlone: boolean;
+  pensionStatus: PensionStatus;
+  deadlineDays: number | null;
+  stoppedDays: number;
+  waited: number;
+  failedVisits: number;
+  ward: number;
+  need: 'doorstep' | 'face' | 'midday' | 'volunteer';
+  reasons: string[];
+  decision: PlanDecision;
+  escalation: 'waited' | 'deadline' | 'stopped_long' | null;
+  agent: number | null;
+  slot: string | null;
+  position: number | null;
+  etaDays: number | null;
+  score: Pick<Score, 'total' | 'band' | 'parts'> & { factors: Record<Factor, number> };
+}
+export interface Plan {
+  simulated: true;
+  district: string;
+  weather: { hazard: Hazard; value: number | null; pts: number; minTempC: number; maxTempC: number; rainMm: number; source: 'seed' | 'open-meteo'; updatedAt: string | null } | null;
+  agents: number;
+  perAgent: number;
+  summary: {
+    requests: number;
+    capacity: number;
+    needDoorstep: number;
+    allocated: number;
+    alternatives: { face: number; midday: number; volunteer: number };
+    waiting: number;
+    escalated: number;
+    extraAgents: number;
+    cutoff: number | null;
+  };
+  rounds: { agent: number; wards: number[]; visits: number }[];
+  people: PlanPerson[];
 }
 
 export type ScamFlag = 'otp' | 'remote_app' | 'upi_collect' | 'threat' | 'link' | 'kyc' | 'impersonation' | 'prize';
@@ -154,6 +212,7 @@ export interface TrackView {
   stages: { key: TrackStageKey; at: string | null }[];
   coldWave: { minTempC: number; source: 'seed' | 'open-meteo'; updatedAt: string | null } | null;
   wellness: 'open' | 'resolved' | null;
+  payment: 'restored' | 'still_stopped' | null;
 }
 
 export interface Stop {

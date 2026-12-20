@@ -34,12 +34,37 @@ function OutcomePanel({ c, patch }: { c: Case; patch: Patch }) {
   const { t, time } = useI18n();
   const { role } = useApp();
   if (c.certificate === 'accepted') {
+    const paid = c.payment?.status === 'restored';
+    const still = c.payment?.status === 'still_stopped';
     return (
-      <section className="flex items-center gap-3 rounded-2xl border border-ok/25 bg-ok-soft p-4 text-ok">
-        <BadgeCheck size={26} className="shrink-0" />
-        <div>
-          <div className="font-bold">{t('cert.accepted')}</div>
-          {c.acceptedAt && <div className="num text-[0.78rem] opacity-80">{time(c.acceptedAt)}</div>}
+      <section className="space-y-2.5 rounded-2xl border border-ok/25 bg-ok-soft/60 p-4">
+        <div className="flex items-center gap-3 text-ok">
+          <BadgeCheck size={24} className="shrink-0" />
+          <div>
+            <div className="font-bold">{t('cert.accepted')}</div>
+            {c.acceptedAt && <div className="num text-[0.78rem] opacity-80">{time(c.acceptedAt)}</div>}
+          </div>
+        </div>
+        {/* Payment is a separate step: an accepted certificate is not money in the account. */}
+        <div className={cx('rounded-xl border p-3 text-[0.86rem]', paid ? 'border-ok/30 bg-card text-ok' : still ? 'border-crit/30 bg-crit-soft text-crit' : 'border-line bg-card text-ink')}>
+          <div className="flex items-center gap-2 font-bold">
+            <Landmark size={16} /> {t(paid ? 'pay.restored' : still ? 'pay.still' : 'pay.pending')}
+            {c.payment?.at && <span className="num ml-auto text-[0.75rem] font-medium opacity-80">{time(c.payment.at)}</span>}
+          </div>
+          {still && <p className="mt-1 text-[0.8rem]">{t('pay.stillNext')}</p>}
+          {!paid && role === 'coordinator' && (
+            <div className="mt-2 flex flex-wrap gap-2">
+              <Button size="sm" variant="ok" onClick={() => patch({ action: 'payment', status: 'restored' }, t('pay.restored'))}>
+                <BadgeCheck size={15} /> {t('pay.markRestored')}
+              </Button>
+              {!still && (
+                <Button size="sm" variant="outline" className="text-crit" onClick={() => patch({ action: 'payment', status: 'still_stopped' }, t('pay.still'))}>
+                  <CircleX size={15} /> {t('pay.markStill')}
+                </Button>
+              )}
+            </div>
+          )}
+          {!paid && role !== 'coordinator' && <p className="mt-1 text-[0.78rem] text-muted">{t('pay.hint')}</p>}
         </div>
       </section>
     );
