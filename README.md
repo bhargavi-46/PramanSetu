@@ -14,6 +14,17 @@ PramanSetu is a **coordination layer** that works alongside the services that al
 
 Built for **WeMakeDevs Winter Hacks (Dec 17–20, 2026)** by team **Kairo**: Bhargavi Piridi and Devraj Singh.
 
+## Live on AWS (Mumbai, ap-south-1)
+
+- **App:** https://main.d3ldemri3r9v9c.amplifyapp.com (AWS Amplify Hosting)
+- **API:** https://sx52y5pf9l.execute-api.ap-south-1.amazonaws.com/api/health (API Gateway HTTP API + AWS Lambda, Node 22)
+- **Data:** Amazon DynamoDB (on-demand, kept permanently)
+- **Weather job:** Amazon EventBridge Scheduler runs a Lambda every day at 05:00 IST
+- **Voice:** Amazon Polly (Kajal, Hindi and English)
+- **AI:** Amazon Bedrock (Nova Lite, APAC inference profile) is wired in. Our new account's verification was still pending at submission time, so Bedrock calls were refused and the app used its built-in rules; the Live Status page shows this honestly.
+
+The whole backend is the CloudFormation stack `pramansetu`, built from [template.yaml](template.yaml).
+
 ## What's in it
 
 - **7 languages, end to end**: English, Telugu, Hindi, Tamil, Kannada, Bengali and Marathi. One switch changes every screen, the keypad-line prompts, SMS text, briefings and the Trust Pass. Seniors are addressed respectfully (for example *గారు* in Telugu, *जी* in Hindi).
@@ -127,9 +138,9 @@ All three refuse Aadhaar numbers, OTPs, PINs and account numbers.
 - `GET /api/track/<token>` → the read-only family view (first name, district, milestones, cold-wave warning). Forged tokens get 404.
 - `PATCH /api/cases/<id>` `{action:'verify', safetyCode, wellness:{warm, meds}}` records the wellness check; `{action:'wellnessResolve'}` (volunteer or coordinator) closes a referral.
 
-## Temporary hosting (before AWS credits arrive)
+## Backup hosting (Render + Vercel)
 
-While the AWS credits were pending, the same code runs on free hosting:
+Before the AWS account was ready, the same code ran on free hosting, which stays up as a backup:
 
 - **API**: Render web service, root `backend`, start command `node dev-server.mjs`.
 - **Web**: Vercel, root `frontend`, environment variable `VITE_API_URL` = the Render URL.
@@ -140,7 +151,9 @@ Render's free disk is not permanent, so demo data resets when the service restar
 
 ## Deploy to AWS
 
-The easiest way is **AWS CloudShell**, a terminal inside the AWS console. It is already signed in and already has the AWS CLI and SAM CLI, so nothing is installed and no access keys are needed.
+**How we deployed it (no terminal needed):** zip `backend/src` and `backend/package.json` (the AWS SDK is built into the Lambda runtime), upload the zip to an S3 bucket, change both `CodeUri` lines in `template.yaml` to `s3://<bucket>/<zip>`, then in **CloudFormation → Create stack → Upload a template file**, tick the three acknowledgements and submit. Use the Outputs tab's `ApiUrl` as `VITE_API_URL` for the frontend. This worked while CloudShell was still blocked by account verification.
+
+Otherwise the easiest way is **AWS CloudShell**, a terminal inside the AWS console. It is already signed in and already has the AWS CLI and SAM CLI, so nothing is installed and no access keys are needed.
 
 ### 1. Backend (Lambda, API Gateway, DynamoDB, EventBridge)
 
