@@ -198,7 +198,7 @@ export function Overview() {
   const { t, tx, num, lang, time } = useI18n();
 
   const avoided = cases.filter((c) => c.assignedChannel === 'doorstep' || c.assignedChannel === 'face').length;
-  const live = districts.filter((d) => d.source === 'open-meteo').length;
+  const live = districts.filter((d) => d.source !== 'seed').length;
   const newest = districts.map((d) => d.updatedAt).sort().at(-1);
 
   const funnel = useMemo(

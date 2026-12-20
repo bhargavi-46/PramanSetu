@@ -324,7 +324,7 @@ async function route(method, path, body, query, ctx) {
 
   if (method === 'GET' && path === '/api/health') {
     const districts = await store.listDistricts();
-    const live = districts.filter((d) => d.source === 'open-meteo');
+    const live = districts.filter((d) => d.source === 'open-meteo' || d.source === 'met-no');
     return json(200, {
       ok: true,
       platform,
@@ -342,7 +342,7 @@ async function route(method, path, body, query, ctx) {
       stt: sttMode,
       voiceCalls: voiceStats,
       weather: {
-        source: live.length ? 'open-meteo' : 'seed',
+        source: live.length ? live[0].source : 'seed',
         live: live.length,
         total: districts.length,
         updatedAt: live.map((d) => d.updatedAt).sort().at(-1) ?? null,

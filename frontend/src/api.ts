@@ -99,7 +99,7 @@ export interface District {
   minTempC: number;
   maxTempC: number;
   rainMm: number;
-  source: 'seed' | 'open-meteo';
+  source: 'seed' | 'open-meteo' | 'met-no';
   updatedAt: string;
   risk: { hazard: Hazard; pts: number; value: number | null };
 }
@@ -170,7 +170,7 @@ export interface PlanPerson {
 export interface Plan {
   simulated: true;
   district: string;
-  weather: { hazard: Hazard; value: number | null; pts: number; minTempC: number; maxTempC: number; rainMm: number; source: 'seed' | 'open-meteo'; updatedAt: string | null } | null;
+  weather: { hazard: Hazard; value: number | null; pts: number; minTempC: number; maxTempC: number; rainMm: number; source: 'seed' | 'open-meteo' | 'met-no'; updatedAt: string | null } | null;
   agents: number;
   perAgent: number;
   summary: {
@@ -210,7 +210,7 @@ export interface TrackView {
   retry: boolean;
   rejected: boolean;
   stages: { key: TrackStageKey; at: string | null }[];
-  coldWave: { minTempC: number; source: 'seed' | 'open-meteo'; updatedAt: string | null } | null;
+  coldWave: { minTempC: number; source: 'seed' | 'open-meteo' | 'met-no'; updatedAt: string | null } | null;
   wellness: 'open' | 'resolved' | null;
   payment: 'restored' | 'still_stopped' | null;
 }
@@ -275,7 +275,7 @@ export interface Health {
   ttsGuideSpeaker?: string | null;
   stt?: 'sarvam' | 'browser';
   voiceCalls?: CallStats & { cacheHits: number };
-  weather: { source: 'open-meteo' | 'seed'; live: number; total: number; updatedAt: string | null };
+  weather: { source: 'open-meteo' | 'met-no' | 'seed'; live: number; total: number; updatedAt: string | null };
   time: string;
 }
 

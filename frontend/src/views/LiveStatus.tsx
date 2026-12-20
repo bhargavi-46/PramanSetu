@@ -28,7 +28,7 @@ const BLUEPRINT: { icon: typeof Bot; key: TKey; now: (h: NonNullable<ReturnType<
   { icon: Database, key: 'bp.db', now: (h) => (h.store === 'dynamodb' ? 'DynamoDB' : h.store === 'file' ? 'JSON file' : 'memory'), aws: 'Amazon DynamoDB (on-demand)' },
   { icon: Bot, key: 'bp.ai', now: (h) => (h.ai === 'bedrock' ? `Bedrock · ${h.model}` : h.ai === 'gemini' ? `Gemini · ${h.model}` : 'templates'), aws: 'Amazon Bedrock (Nova Lite)' },
   { icon: Mic, key: 'bp.voice', now: (h) => (h.tts === 'sarvam' ? `Sarvam AI · ${h.ttsModel}` : h.tts === 'polly' ? 'Amazon Polly' : 'browser speechSynthesis'), aws: 'Amazon Polly (Kajal) + Sarvam AI (Indic)' },
-  { icon: CloudSun, key: 'bp.weather', now: () => 'Open-Meteo', aws: 'Open-Meteo' },
+  { icon: CloudSun, key: 'bp.weather', now: () => 'Open-Meteo / MET Norway', aws: 'Open-Meteo / MET Norway' },
   { icon: CalendarClock, key: 'bp.cron', now: (h) => (h.platform === 'aws-lambda' ? 'EventBridge Scheduler' : 'manual refresh'), aws: 'Amazon EventBridge Scheduler' },
 ];
 

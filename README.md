@@ -227,7 +227,7 @@ Code, translations and documentation were written with help from **Claude Code**
 
 - Guide character: **SOBO** by Patgrivet, from the Rive community, used under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) ([frontend/public/sobo.riv](frontend/public/sobo.riv)); animated with the Rive runtime (MIT)
 - Voices and speech-to-text: [Sarvam AI](https://www.sarvam.ai/) (optional)
-- Weather: [Open-Meteo](https://open-meteo.com/) (free, CC BY 4.0 data)
+- Weather: [Open-Meteo](https://open-meteo.com/) (free, CC BY 4.0 data), with [MET Norway](https://api.met.no/) (free, CC BY 4.0 data) as the backup when Open-Meteo's free daily limit is used up on a shared cloud address
 - Map tiles: © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors (ODbL)
 - React, Vite, Tailwind CSS, Framer Motion, lucide-react, Leaflet, react-leaflet, Recharts, qrcode.react (MIT / ISC / BSD)
 - Fonts: Outfit, Plus Jakarta Sans, JetBrains Mono, Noto Sans (SIL Open Font License)

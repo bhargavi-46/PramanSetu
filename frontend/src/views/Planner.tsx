@@ -88,7 +88,7 @@ export function Planner() {
             <span className="font-semibold text-ink">
               {t('pl.weather', { district: tx(`district.${plan.district}`), min: plan.weather.minTempC.toFixed(1), hazard: tx(`hazard.${plan.weather.hazard}`) })}
               {' · '}
-              {plan.weather.source === 'open-meteo' && plan.weather.updatedAt ? t('pl.weatherLive', { time: time(plan.weather.updatedAt) }) : t('pl.weatherSeed')}
+              {plan.weather.source !== 'seed' && plan.weather.updatedAt ? t('pl.weatherLive', { time: time(plan.weather.updatedAt) }) : t('pl.weatherSeed')}
             </span>
           )}
         </p>

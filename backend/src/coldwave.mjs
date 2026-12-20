@@ -23,18 +23,40 @@ async function fetchAll(districts, attempts = 3) {
   let last;
   for (let i = 0; i < attempts; i++) {
     try {
-      const r = await fetch(url, { signal: AbortSignal.timeout(15000), headers: { 'user-agent': 'PramanSetu/1.0 (weather refresh)' } });
-      if (!r.ok) throw new Error(`HTTP ${r.status} ${(await r.text().catch(() => '')).slice(0, 120)}`);
+      const r = await fetch(url, { signal: AbortSignal.timeout(15000), headers: { 'user-agent': UA } });
+      if (!r.ok) throw Object.assign(new Error(`HTTP ${r.status} ${(await r.text().catch(() => '')).slice(0, 120)}`), { final: r.status === 429 });
       const j = await r.json();
       const list = Array.isArray(j) ? j : [j];
       if (list.length !== districts.length) throw new Error(`expected ${districts.length} locations, got ${list.length}`);
       return list;
     } catch (e) {
       last = e;
+      if (e.final) break; // a used-up daily limit will not recover in seconds
       if (i < attempts - 1) await sleep(2000 * 3 ** i);
     }
   }
   throw last;
+}
+
+// Backup source: MET Norway (no key; asks for an identifying User-Agent). Used when Open-Meteo
+// refuses, as it does for shared cloud addresses once their free daily limit is used up.
+const UA = 'PramanSetu/1.0 github.com/bhargavi-46/PramanSetu';
+export async function metNo(d) {
+  const r = await fetch(`https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=${d.lat.toFixed(4)}&lon=${d.lon.toFixed(4)}`, {
+    signal: AbortSignal.timeout(15000),
+    headers: { 'user-agent': UA },
+  });
+  if (!r.ok) throw new Error(`MET Norway HTTP ${r.status}`);
+  const ts = (await r.json())?.properties?.timeseries ?? [];
+  const now = Date.now();
+  const next = ts.filter((x) => Date.parse(x.time) - now < 36 * 3600_000);
+  const temps = next.map((x) => x.data?.instant?.details?.air_temperature).filter((v) => typeof v === 'number');
+  const rain = ts
+    .filter((x) => Date.parse(x.time) - now < 24 * 3600_000)
+    .reduce((s, x) => s + (x.data?.next_1_hours?.details?.precipitation_amount ?? 0), 0);
+  if (!temps.length) throw new Error('MET Norway: no temperature');
+  // Same shape as an Open-Meteo answer, so the code below handles both.
+  return { daily: { temperature_2m_min: [Math.min(...temps)], temperature_2m_max: [Math.max(...temps)], precipitation_sum: [rain] }, source: 'met-no' };
 }
 
 export async function refreshDistricts() {
@@ -43,10 +65,18 @@ export async function refreshDistricts() {
   const started = Date.now();
   let list;
   try {
+    if (process.env.WEATHER_PRIMARY === 'off') throw new Error('primary source switched off');
     list = await fetchAll(districts);
   } catch (e) {
-    const error = String(e?.cause?.code ?? e?.message ?? e);
-    return districts.map((d) => ({ id: d.id, ok: false, error, minTempC: d.minTempC, maxTempC: d.maxTempC, rainMm: d.rainMm }));
+    const first = String(e?.cause?.code ?? e?.message ?? e);
+    list = [];
+    for (const d of districts) {
+      try {
+        list.push(await metNo(d));
+      } catch (e2) {
+        list.push({ error: `${first}; ${String(e2?.message ?? e2)}` });
+      }
+    }
   }
   // One write at a time: the file store rewrites a single JSON file.
   const results = [];
@@ -55,6 +85,7 @@ export async function refreshDistricts() {
       await (async () => {
       try {
         const j = list[i];
+        if (j?.error) throw new Error(j.error);
         const min = pick(j?.daily?.temperature_2m_min, Math.min);
         const max = pick(j?.daily?.temperature_2m_max, Math.max);
         const rain = pick(j?.daily?.precipitation_sum, Math.max) ?? 0;
@@ -65,7 +96,7 @@ export async function refreshDistricts() {
           minTempC: round(min),
           maxTempC: round(max),
           rainMm: round(rain),
-          source: 'open-meteo',
+          source: j.source ?? 'open-meteo',
           updatedAt: new Date().toISOString(),
         };
         await store.putDistrict(updated);

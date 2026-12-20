@@ -315,7 +315,7 @@ export default function App() {
             )
           </span>
           <span>{t('footer.map')}: © OpenStreetMap contributors</span>
-          <span>{t('footer.weather')}: Open-Meteo</span>
+          <span>{t('footer.weather')}: Open-Meteo / MET Norway</span>
           <span>{t('footer.fictional')}</span>
         </div>
       </footer>

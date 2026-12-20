@@ -72,7 +72,7 @@ export function TrackPage({ token }: { token: string }) {
                 <div>
                   <div className="font-semibold text-weather">{t('tr.cold', { district, temp: data.coldWave.minTempC.toFixed(1) })}</div>
                   <div className="text-[0.84rem]">{t('tr.coldTip')}</div>
-                  <div className="mt-1 text-[0.72rem] text-muted">{data.coldWave.source === 'open-meteo' ? t('tr.coldLive', { time: data.coldWave.updatedAt ? time(data.coldWave.updatedAt) : '—' }) : t('tr.coldSeed')}</div>
+                  <div className="mt-1 text-[0.72rem] text-muted">{data.coldWave.source !== 'seed' ? t('tr.coldLive', { time: data.coldWave.updatedAt ? time(data.coldWave.updatedAt) : '—' }) : t('tr.coldSeed')}</div>
                 </div>
               </div>
             )}
